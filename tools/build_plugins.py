@@ -32,7 +32,7 @@ def build(manifest,args):
             trace=["-DSTYLOS_NAV_TRACE",ROOT/"better-canvas/bench/trace.c",
                    *[ROOT/x for x in recipe.get("traceSources",[])]] if args.trace else []
             subprocess.run([args.zig,"cc","-target","x86-windows-gnu","-march=pentium4","-O3","-ffp-contract=off",*trace,
-                            "-shared","-s",*["-D"+x for x in recipe.get("defines",[])],
+                            "-shared","-s","-I",ROOT,*["-D"+x for x in recipe.get("defines",[])],
                             *[ROOT/x for x in recipe["sources"]],SDK/"module.def",*res,"-o",module,
                             "-luser32","-lcomctl32","-lgdi32",*["-l"+lib for lib in recipe.get("libraries",[])]],check=True)
             data=bytearray(module.read_bytes())

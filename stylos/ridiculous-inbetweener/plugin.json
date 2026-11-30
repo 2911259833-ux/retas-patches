@@ -1,0 +1,10 @@
+{
+  "schema": 3,
+  "host": "stylos-2.6.0-x86",
+  "id": "stylos-sparks",
+  "name": "Ridiculous Inbetweener（神经病中割）",
+  "version": "1.0.0",
+  "module": "StylosSparks.dll",
+  "settings": "神经病中割",
+  "order": 200
+}
