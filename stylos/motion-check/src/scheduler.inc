@@ -1,26 +1,9 @@
+#include "visual_preferences.h"
 static SRWLOCK sceneLock=SRWLOCK_INIT;
 static wchar_t scene[MAX_PATH];
-static volatile LONG revision,started;
+static volatile LONG revision,started,lastForegroundTick;
 static DWORD idle_ms(void){DWORD owner=0;GetWindowThreadProcessId(GetForegroundWindow(),&owner);if(owner!=GetCurrentProcessId())return MAXDWORD;LASTINPUTINFO i={sizeof(i)};return GetLastInputInfo(&i)?GetTickCount()-i.dwTime:0;}
-static HANDLE start_renderer(const wchar_t* sheet){
-    wchar_t exe[MAX_PATH],cwd[MAX_PATH],cache[MAX_PATH],prefs[MAX_PATH];
-    DWORD n=GetModuleFileNameW(NULL,exe,MAX_PATH);
-    if(!n||n>=MAX_PATH||!cache_dir(cache))return NULL;
-    wchar_t* leaf=wcsrchr(exe,L'\\');
-    if(!leaf||leaf-exe>=MAX_PATH-20)return NULL;
-    *leaf=0;wcscpy(cwd,exe);wcscpy(leaf,L"\\StylosRender64.exe");
-    n=GetEnvironmentVariableW(L"APPDATA",prefs,MAX_PATH);
-    const wchar_t suffix[]=L"\\CELSYS\\RETAS STUDIO\\Stylos\\2.0\\Preference";
-    if(!n||n+sizeof(suffix)/sizeof(*suffix)>MAX_PATH)return NULL;
-    wcscat(prefs,suffix);
-    wchar_t cmd[4*MAX_PATH+64];
-    if(swprintf(cmd,sizeof(cmd)/sizeof(*cmd),L"\"%ls\" \"%ls\" \"%ls\" \"%ls\" %lu",
-                exe,sheet,cache,prefs,(unsigned long)GetCurrentProcessId())<0)return NULL;
-    STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={0};
-    if(!CreateProcessW(exe,cmd,NULL,NULL,FALSE,CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,
-                       NULL,cwd,&si,&pi))return NULL;
-    CloseHandle(pi.hThread);trace("start-worker",0,(int)pi.dwProcessId);return pi.hProcess;
-}
+#include "render_service.h"
 typedef struct {
     HANDLE directory;
     OVERLAPPED pending;
@@ -65,25 +48,30 @@ static BOOL project_change(ProjectWatch* watch){
 }
 static unsigned __stdcall monitor(void* ignored){
     wchar_t path[MAX_PATH]={0},folder[MAX_PATH];LONG seen=0;
-    HANDLE child=NULL;ProjectWatch watch={0};
+    DWORD child=0;ProjectWatch watch={0};
     watch.directory=INVALID_HANDLE_VALUE;watch.pending.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);
-    ULONGLONG since=0,lastPrune=0,launched=0;BOOL pending=FALSE,cancelling=FALSE;int retry=0;
+    ULONGLONG since=0,lastPrune=0,launched=0;BOOL pending=FALSE;int retry=0;
     RenderSettings config=render_settings();
-    wchar_t pref[MAX_PATH];DWORD app=GetEnvironmentVariableW(L"APPDATA",pref,MAX_PATH);
-    const wchar_t tail[]=L"\\CELSYS\\RETAS STUDIO\\Stylos\\2.0\\Preference\\Data\\MotionCheckDlg\\pref.pff";
-    BOOL monitorPrefs=app>0&&app+sizeof(tail)/sizeof(*tail)<=MAX_PATH;
-    if(monitorPrefs)wcscat(pref,tail);
-    FILETIME previousPref={0};
+    wchar_t root[MAX_PATH],prefs[3][MAX_PATH];FILETIME stamps[3]={0};DWORD visual[5]={0};
+    const wchar_t* names[]={L"MotionCheckDlg",L"AppColor",L"AppVecSetting"};
+    DWORD app=GetEnvironmentVariableW(L"APPDATA",root,MAX_PATH);BOOL monitorPrefs=app>0&&app<MAX_PATH;
+    for(int i=0;monitorPrefs&&i<3;++i)monitorPrefs=swprintf(prefs[i],MAX_PATH,
+        L"%ls\\CELSYS\\RETAS STUDIO\\Stylos\\2.0\\Preference\\Data\\%ls\\pref.pff",root,names[i])>0;
+    if(monitorPrefs)visual_preferences(prefs[0],visual);
     for(;;){
         Sleep(250);
         const ULONGLONG now=GetTickCount64();
         LONG gen=InterlockedCompareExchange(&revision,0,0);BOOL changed=FALSE;
         RenderSettings next=render_settings();
-        if(memcmp(&next,&config,sizeof(config))){config=next;changed=TRUE;lastPrune=0;}
-        if(monitorPrefs){
-            WIN32_FILE_ATTRIBUTE_DATA attr={0};
-            GetFileAttributesExW(pref,GetFileExInfoStandard,&attr);
-            if(CompareFileTime(&attr.ftLastWriteTime,&previousPref)){previousPref=attr.ftLastWriteTime;changed=TRUE;}
+        if(memcmp(&next,&config,sizeof(config))){config=next;changed=TRUE;lastPrune=0;AcquireSRWLockExclusive(&serviceLock);stop_service();ReleaseSRWLockExclusive(&serviceLock);}
+        for(int i=0;monitorPrefs&&i<3;++i){
+            WIN32_FILE_ATTRIBUTE_DATA attr={0};GetFileAttributesExW(prefs[i],GetFileExInfoStandard,&attr);
+            if(!CompareFileTime(&attr.ftLastWriteTime,&stamps[i]))continue;
+            if(i==0){
+                DWORD nextVisual[5];if(!visual_preferences(prefs[0],nextVisual))continue;
+                if(memcmp(visual,nextVisual,sizeof(visual))){memcpy(visual,nextVisual,sizeof(visual));changed=TRUE;}
+            }else changed=TRUE;
+            stamps[i]=attr.ftLastWriteTime;
         }
         if(gen!=seen){
             AcquireSRWLockShared(&sceneLock);wcscpy(path,scene);ReleaseSRWLockShared(&sceneLock);
@@ -100,19 +88,14 @@ static unsigned __stdcall monitor(void* ignored){
         if(changed){pending=TRUE;since=now;retry=0;}
         DWORD idle=idle_ms();
         if(child){
-            if(WaitForSingleObject(child,0)==WAIT_OBJECT_0){
-                DWORD code=1;GetExitCodeProcess(child,&code);CloseHandle(child);child=NULL;
-                trace("worker-exit",0,(int)code);
-                if(code&&!cancelling&&retry<2){++retry;pending=TRUE;since=now;}
-            }else if(!cancelling&&(changed||idle<500||now-launched>900000)){
-                // Only our single headless process owns these rendering threads.
-                cancelling=TerminateProcess(child,23);
-                pending=changed||idle<500||retry<2;since=now;
-                if(!changed&&idle>=500)++retry;
+            int code=poll_saved(child,changed||now-launched>900000);
+            if(code>=0){
+                child=0;trace("worker-exit",0,code);
+                if(code&&retry<2){if(!changed)++retry;pending=TRUE;since=now;}
             }
         }
-        if(!child&&pending&&idle>=config.idle_seconds*1000&&now>=since+config.idle_seconds*1000){
-            pending=FALSE;cancelling=FALSE;launched=now;child=start_renderer(path);
+        if(!child&&pending&&(!lastForegroundTick||GetTickCount()-(DWORD)lastForegroundTick>1500)&&idle>=config.idle_seconds*1000&&now>=since+config.idle_seconds*1000){
+            pending=FALSE;launched=now;child=start_renderer(path);if(!child)report_progress(NoticeFailed,0,0,0,0);
             if(!child&&retry<2){++retry;pending=TRUE;since=now;}
         }
         if(now-lastPrune>30000){
@@ -126,6 +109,7 @@ static unsigned __stdcall monitor(void* ignored){
     }
 }
 EXPORT void __cdecl OpenSheet(void* doc){
+    attach_progress();
     wchar_t path[MAX_PATH];if(!native_path((char*)doc+16,path)||!isext(path,L".sxf"))return;
     AcquireSRWLockExclusive(&sceneLock);wcscpy(scene,path);InterlockedIncrement(&revision);ReleaseSRWLockExclusive(&sceneLock);
     if(InterlockedCompareExchange(&started,1,0)==0){

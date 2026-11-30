@@ -22,7 +22,14 @@
 
 namespace retas {
 namespace {
-constexpr std::uint64_t max_work=128ull*1024*1024;
+thread_local std::uint64_t max_work=128ull*1024*1024;
+}
+vector_render_detail::MotionVectorWorkScope::MotionVectorWorkScope(bool offline):previous_(max_work){
+    if(offline)max_work=8ull*1024*1024*1024;
+}
+vector_render_detail::MotionVectorWorkScope::~MotionVectorWorkScope(){max_work=previous_;}
+std::uint64_t vector_render_detail::MotionVectorWorkScope::limit(){return max_work;}
+namespace {
 constexpr std::uint64_t max_points=1024*1024;
 constexpr double raw_limit=1073741824.0;
 constexpr double scratch_limit=1048576.0;
@@ -65,7 +72,7 @@ void cancelled(std::stop_token stop) {
     if(stop.stop_requested())throw std::runtime_error("Vector rendering cancelled");
 }
 void charge(std::uint64_t& work,std::uint64_t n) {
-    if(n>max_work-work)throw std::length_error("Vector render work exceeds supported limits");
+    if(work>max_work||n>max_work-work)throw std::length_error("Vector render work exceeds supported limits ("+std::to_string(work)+" + "+std::to_string(n)+" / "+std::to_string(max_work)+")");
     work+=n;
 }
 bool finite_integer(double v) {return std::isfinite(v)&&std::abs(v)<=raw_limit&&std::floor(v)==v;}
@@ -1341,11 +1348,13 @@ template<class Plane> RulerPlan prepare_rulers(std::span<const Plane> geometries
         std::uint64_t maximum_copy{};
         for(const auto& stroke:plane.lines.strokes){list(stroke.spans.size(),sizeof(VectorLineSpan));std::uint64_t copy=sizeof(stroke)+stroke.spans.size()*sizeof(VectorLineSpan);
             for(const auto& span:stroke.spans){list(span.width_nodes.size(),sizeof(VectorWidthNode));copy+=span.width_nodes.size()*sizeof(VectorWidthNode);}maximum_copy=std::max(maximum_copy,copy);}
-        bytes(maximum_copy);const auto source_admission=admit_profiled(plane.lines,ps,ctx,stop,ProfileSource::Stored,fractional4,sparse_executor,context_profile,minimum);
+        // The owner resolves the physical tiles once after drawing all strokes.
+        // Its resolve is charged below, outside the per-stroke loop.
+        bytes(maximum_copy);const auto source_admission=admit_profiled(plane.lines,ps,ctx,stop,ProfileSource::Stored,fractional4,true,context_profile,minimum);
         charge(out.admission.work,source_admission.preparation_work);
         if(plane.commands.size()>100000-commands)throw std::length_error("Too many Ruler commands");commands+=plane.commands.size();bytes(plane.commands.size()*sizeof(RulerRange));
         bytes(plane.lines.strokes.size()*sizeof(Admission));std::vector<Admission> costs;costs.reserve(plane.lines.strokes.size());
-        std::size_t first=0;for(const auto& stroke:plane.lines.strokes){VectorLineGeometry g;g.strokes.push_back(stroke);costs.push_back(admit_profiled(g,ps.empty()?ps:ps.subspan(first,stroke.spans.size()),ctx,stop,ProfileSource::Stored,fractional4,sparse_executor,context_profile,minimum));charge(out.admission.work,costs.back().preparation_work);first+=stroke.spans.size();}
+        std::size_t first=0;for(const auto& stroke:plane.lines.strokes){VectorLineGeometry g;g.strokes.push_back(stroke);costs.push_back(admit_profiled(g,ps.empty()?ps:ps.subspan(first,stroke.spans.size()),ctx,stop,ProfileSource::Stored,fractional4,true,context_profile,minimum));charge(out.admission.work,costs.back().preparation_work);first+=stroke.spans.size();}
         for(const auto& c:plane.commands){
             cancelled(stop);std::uint64_t count{},work{};
             if(c.stroke>=0){if(std::size_t(c.stroke)>=costs.size())throw std::invalid_argument("Dead Ruler projected stroke");const auto& a=costs[std::size_t(c.stroke)];count=a.points;work=a.work;bytes(plane.lines.strokes[std::size_t(c.stroke)].spans.size()*sizeof(Outline));

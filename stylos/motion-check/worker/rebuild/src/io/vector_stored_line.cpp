@@ -1,4 +1,5 @@
 #include "../core/vector_stored_line.hpp"
+#include "../core/vector_stored_render_costs.hpp"
 #include "retas/vector_color_metadata.hpp"
 #include "vector_line_projection.hpp"
 #include <algorithm>
@@ -31,11 +32,11 @@ std::vector<StoredLinePlane> project(const Layer& layer,const VectorLineArchive&
     std::uint64_t storage=source*16,work=source,spans{},nodes{},commands{};
     const std::uint64_t records=archive.vertices.size()+archive.scales.size()+archive.subcurves.size()+archive.models.size()+archive.crosspoints.size()+archive.lines.size();
     const auto indexing=records*(1+std::bit_width(records))*8;
-    const auto charge=[](std::uint64_t& n,std::uint64_t more,std::uint64_t limit){if(more>limit-n)throw std::length_error("Stored Line projected source exceeds limits");n+=more;};
+    const auto charge=[](std::uint64_t& n,std::uint64_t more,std::uint64_t limit){if(n>limit||more>limit-n)throw std::length_error("Stored Line projected source exceeds limits ("+std::to_string(n)+" + "+std::to_string(more)+" / "+std::to_string(limit)+")");n+=more;};
     std::vector<StoredLinePlane> result(layer.planes.size());
     for(std::size_t i=0;i<result.size();++i){auto& p=result[i];p.color=layer.planes[i].common.color;if(!line_family(layer.planes[i].family))continue;const auto refs=vector_line_plane_references(layer.planes[i]);
         if(refs.empty())continue;
-        charge(work,indexing,128ull*1024*1024);
+        charge(work,indexing,MotionVectorWorkScope::limit());
         charge(commands,refs.size(),100000);charge(storage,refs.size()*(sizeof(VectorLineStroke)+sizeof(VectorBounds)),max_bytes);
         std::uint64_t plane_spans{};bool has_profiles=false;
         for(auto id:refs){const auto& line=*lines.at(id);p.line_bounds.push_back(line.archived_bounds);

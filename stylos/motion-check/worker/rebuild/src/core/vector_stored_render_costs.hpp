@@ -4,6 +4,15 @@
 namespace retas {struct VectorFacePlaneView;}
 
 namespace retas::vector_render_detail {
+// The offline worker may spend more CPU per drawing than the interactive preview.
+class MotionVectorWorkScope {
+    std::uint64_t previous_;
+public:
+    explicit MotionVectorWorkScope(bool offline);
+    ~MotionVectorWorkScope();
+    MotionVectorWorkScope(const MotionVectorWorkScope&)=delete;
+    static std::uint64_t limit();
+};
 // Normal stored RGBA1x/AA2 admission, including original bounds, saved CPs
 // and the source projection's reserved storage/work. Uses the same prepare
 // path as can_render_stored_line_planes without producing an output raster.

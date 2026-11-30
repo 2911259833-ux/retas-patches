@@ -1,3 +1,5 @@
+#include "raster_extent.hpp"
+#include "vector_stored_render_costs.hpp"
 #include "vector_direct_context.hpp"
 #include "retas/preview.hpp"
 #include "retas/stylos_pixel.hpp"
@@ -168,8 +170,7 @@ struct AdapterCosts {
     }
 };
 void validate_storage(const Raster& raster){
-    if(raster.width<=0||raster.height<=0||raster.width>100000||raster.height>100000
-        ||std::uint64_t(raster.width)*raster.height>268435456)throw std::invalid_argument("预览光栅尺寸无效。");
+    if(!valid_raster_extent(raster.width,raster.height,raster.depth))throw std::invalid_argument("预览光栅尺寸无效。");
     for(const auto& [tile,bytes]:raster.tiles)if(tile.x<0||tile.y<0||std::int64_t(tile.x)*256>=raster.width
         ||std::int64_t(tile.y)*256>=raster.height||!bytes||bytes->size()!=raster.tile_bytes())throw std::invalid_argument("预览光栅图块无效。");
 }
@@ -466,7 +467,8 @@ Source normal_line_source(const Layer& layer,double dpi,vector_render_detail::St
     if(scene_costs.storage>storage_limit||wire>(storage_limit-scene_costs.storage)/16)
         throw std::length_error("正式矢量主线预览源的累计存储超出支持范围。");
     const auto validations=std::max<std::size_t>(layer.planes.size(),1);
-    if(scene_costs.work>128ull*1024*1024||wire>(128ull*1024*1024-scene_costs.work)/validations)
+    const auto work_limit=vector_render_detail::MotionVectorWorkScope::limit();
+    if(scene_costs.work>work_limit||wire>(work_limit-scene_costs.work)/validations)
         throw std::length_error("正式矢量主线预览源的累计验证工作量超出支持范围。");
     scene_costs.work+=wire*validations;
     auto planes=vector_render_detail::decode_stored_line_planes(layer);
@@ -875,6 +877,7 @@ PreviewScene::PreviewScene(const DocumentData& data,const FloatingSelection* flo
         scene->reference_direct=count==1&&single->planes.size()==1;
         if(options.reference_direct_copy)scene->reference_direct=*options.reference_direct_copy;
     }
+    std::uint64_t motion_line_work{};
     const bool shared_sources=options.motion_check||(options.reference_source&&options.reference_qt_text_fonts);
     vector_render_detail::StoredLineCacheCosts line_costs;if(shared_sources){line_costs={options.resources[0],options.resources[1]};if(line_costs.storage>512ull*1024*1024||line_costs.work>128ull*1024*1024)throw std::length_error("Image source resource seed exceeds limits");}
     const auto remaps=options.plane_mode?adjust_render_detail::OwnerTables{}:adjust_render_detail::prepare(data,line_costs.storage,line_costs.work,scene->stop);
@@ -947,7 +950,19 @@ PreviewScene::PreviewScene(const DocumentData& data,const FloatingSelection* flo
             auto helper=paint_reference_source(layer,scene->page,data.base.dpi,line_costs,scene->stop,options.reference_vector_aa2);
             helper.direct_copy=scene->reference_direct;scene->sources.push_back(mapped(std::move(helper)));
         }else if(!options.plane_mode&&(layer.family==0x22100000||layer.family==0x24400000)){
-            if(std::ranges::all_of(layer.planes,[](const Plane& p){return p.family==0x21210001||p.family==0x21220001;}))scene->sources.push_back(mapped(normal_line_source(layer,data.base.dpi,line_costs,512ull*1024*1024,options.motion_check,scene->page,!options.reference_source&&!options.motion_check&&!prepared,options.minimum_line_width)));
+            if(std::ranges::all_of(layer.planes,[](const Plane& p){return p.family==0x21210001||p.family==0x21220001;})){
+                // Charge vector preparation separately from pixel compositing for a saved
+                // Stylos cel. Both phases still share the same live storage budget.
+                const bool offline=options.motion_check&&options.stylos_score_pixels;
+                vector_render_detail::MotionVectorWorkScope scope(offline);
+                auto& work=offline?motion_line_work:line_costs.work;
+                vector_render_detail::StoredLineCacheCosts costs{line_costs.storage,work};
+                auto helper=normal_line_source(layer,data.base.dpi,costs,512ull*1024*1024,options.motion_check,
+                    scene->page,!options.reference_source&&!options.motion_check&&!prepared,options.minimum_line_width);
+                line_costs.storage=costs.storage;
+                work=costs.work;
+                scene->sources.push_back(mapped(std::move(helper)));
+            }
             else{if(shared_sources)throw UnsupportedPreview("Image source ordinary Line/Pure pairing lacks aggregate helper admission");auto helper=helper_source(selection_detail::owner_helper(layer,data.base.dpi));helper.x=layer.common.x;helper.y=layer.common.y;scene->sources.push_back(mapped(std::move(helper)));}
         }else if(!options.plane_mode&&options.reference_source&&options.reference_qt_text_fonts&&!options.motion_check&&(layer.family==0x40004000u||layer.family==0x40002000u)){
             auto helper=layer.family==0x40004000u

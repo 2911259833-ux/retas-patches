@@ -1,3 +1,4 @@
+#include "raster_extent.hpp"
 #include "retas/raster.hpp"
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,7 @@ Bytes empty_tile(int depth, std::size_t size) {
 }
 }
 Raster::Raster(int w, int h, int d, double dpi) : width(w), height(h), depth(d), resolution(dpi) {
-    if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || std::int64_t(w) * h > 268435456)
+    if (!valid_raster_extent(w,h,d))
         throw std::invalid_argument("Image dimensions exceed supported limits");
     if (d != 1 && d != 2 && d != 8 && d != 16 && d != 24 && d != 32 && d != 64)
         throw std::invalid_argument("Unsupported image depth");
@@ -121,7 +122,7 @@ void Raster::prune_empty() {
     std::erase_if(tiles,[&](const auto& item){return *item.second==empty;});
 }
 bool Raster::optimize_storage(){
-    if(width<=0||height<=0||width>100000||height>100000||std::int64_t(width)*height>268435456
+    if(!valid_raster_extent(width,height,depth)
        ||(depth!=1&&depth!=2&&depth!=8&&depth!=16&&depth!=24&&depth!=32&&depth!=64))
         throw std::invalid_argument("Invalid native Optimize raster");
     if((depth==24&&color_order!=4)||((depth==32||depth==64)&&color_order!=3))return false;

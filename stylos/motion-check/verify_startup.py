@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -22,9 +23,17 @@ def wait_for(fn, seconds=35):
 def check(root, case):
     sheet = root / "scene/case.sxf"
     log = root / (case + ".log")
-    env = dict(os.environ, STYLOS_RENDER_TRACE=str(log), LOCALAPPDATA=str(root))
+    env = dict(os.environ, STYLOS_RENDER_TRACE=str(log), LOCALAPPDATA=str(root), APPDATA=str(root / "profile"))
     if case == "fail":
         env["STYLOS_QA_FAIL"] = "1"
+    pref = root / "profile/CELSYS/RETAS STUDIO/Stylos/2.0/Preference/Data/MotionCheckDlg/pref.pff"
+
+    def set_visual(scale, background):
+        pref.parent.mkdir(parents=True, exist_ok=True)
+        pref.write_bytes(struct.pack(">H5sHdH7sHI", 5, b"Scale", 8, scale, 7, b"BGColor", 4, background))
+
+    if case == "preferences":
+        set_visual(100, 0xffffff)
     proc = subprocess.Popen([root / "SchedulerQA.exe", sheet], creationflags=subprocess.CREATE_NO_WINDOW, env=env)
 
     def events(kind):
@@ -36,13 +45,20 @@ def check(root, case):
         if case == "fail":
             wait_for(lambda: len(events("worker-exit")) == 3)
             time.sleep(3)
-            assert events("worker-exit") == [21, 21, 21] and len(events("start-worker")) == 3
+            assert events("worker-exit") == [1, 1, 1] and len(events("start-worker")) == 3
         else:
             if case == "save":
                 (sheet.parent / "changed.dga").write_bytes(b"saved")
             wait_for(lambda: 0 in events("worker-exit"))
             assert events("worker-exit") == ([23, 0] if case == "save" else [0])
             assert len(events("test-complete")) == 1
+            if case == "preferences":
+                set_visual(50, 0xffffff)
+                time.sleep(3)
+                assert len(events("start-worker")) == 1
+                set_visual(50, 0)
+                wait_for(lambda: len(events("worker-exit")) == 2)
+                assert events("worker-exit") == [0, 0]
         print("PASS:", case, flush=True)
     finally:
         proc.terminate()
@@ -62,7 +78,7 @@ def main():
                         str(HERE / "verify_startup.c"), "-o", str(exe), "-lgdi32", "-luser32",
                         "-ladvapi32", "-lcabinet"], check=True)
         shutil.copyfile(exe, root / "StylosRender64.exe")
-        for case in ("complete", "save", "fail"):
+        for case in ("complete", "save", "fail", "preferences"):
             check(root, case)
 
 

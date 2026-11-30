@@ -259,6 +259,7 @@ enum class SavePolicy { LegacyCanonical, ExactRaw };
 // Structural history must restore its captured selection.
 enum class HistorySelection { RestoreSnapshot, PreserveCurrent };
 DocumentData make_document(int width,int height,int depth=32,double dpi=144);
+BaseInfo decode_cel_base(std::span<const std::uint8_t> bytes);
 DocumentData decode_cel(std::span<const std::uint8_t> bytes);
 Bytes encode_cel(const DocumentData& document,SavePolicy policy=SavePolicy::LegacyCanonical,bool unchanged=false,std::optional<int> compression_level={},bool v5_compatible=false);
 Bytes read_file(const std::filesystem::path& path);

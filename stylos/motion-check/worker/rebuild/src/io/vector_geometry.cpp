@@ -229,7 +229,7 @@ std::vector<VectorLineStroke> vector_archive_detail::project_line_strokes(const 
     const auto vertices=lookup(archive.vertices);const auto scales=lookup(archive.scales);const auto subcurves=lookup(archive.subcurves);const auto models=lookup(archive.models);const auto lines=lookup(archive.lines);const auto crosspoints=lookup(archive.crosspoints);
     std::vector<VectorSpanProfiles> projected_profiles;bool any_profile=false;
     const auto incidences=endpoint_incidences(archive);std::set<std::int32_t> admitted_models;
-    std::size_t span_count{},width_node_count{};
+    std::size_t span_count{},emitted_spans{},width_node_count{};
     for(auto ref:references){const auto& line=*lines.at(ref);VectorLineStroke stroke;stroke.line_index=ref;stroke.color=line.color;
         const auto half_width=double(std::bit_cast<float>(line.half_width_bits));
         if(!std::isfinite(half_width)||half_width<0)invalid("Non-finite or negative vector half-width");
@@ -243,7 +243,7 @@ std::vector<VectorLineStroke> vector_archive_detail::project_line_strokes(const 
             const bool closed=!model.subcurves.empty()&&subcurves.at(model.subcurves.front())->vertex_a==subcurves.at(model.subcurves.back())->vertex_b;
             const bool stored_variable=stored&&!(model.flags&2)&&(has_profile||(model.flags&0x30)||closed);
             VectorSpanProfiles endpoints;
-            if(has_profile){if(model.crosspoints[0]>=0)endpoints.start=stored_profile(*crosspoints.at(model.crosspoints[0]));if(model.crosspoints[1]>=0)endpoints.end=stored_profile(*crosspoints.at(model.crosspoints[1]));if(!any_profile)projected_profiles.resize(span_count);any_profile=true;}
+            if(has_profile){if(model.crosspoints[0]>=0)endpoints.start=stored_profile(*crosspoints.at(model.crosspoints[0]));if(model.crosspoints[1]>=0)endpoints.end=stored_profile(*crosspoints.at(model.crosspoints[1]));if(!any_profile)projected_profiles.resize(emitted_spans);any_profile=true;}
             if(admitted_models.insert(member.model).second)admit_model_chain(member.model,model,subcurves,vertices,incidences,policy);
             if(model.subcurves.size()>limit-span_count)invalid("Expanded vector geometry exceeds span limit");
             span_count+=model.subcurves.size();
@@ -270,7 +270,11 @@ std::vector<VectorLineStroke> vector_archive_detail::project_line_strokes(const 
                         throw std::invalid_argument("Non-monotonic vector width interpolation is unsupported");
                     span.width_nodes.push_back({parameter,scale});}
                 if(!span.fixed_width&&span.width_nodes.empty())throw std::invalid_argument("Variable-width vector span has no width nodes");
+                // The native stroke emitter returns before either endpoint cap
+                // when both endpoints coincide, including quadratic spans.
+                if(policy==LineClosurePolicy::NativeStored&&span.start==span.end)continue;
                 span.bounds=bounds(span);stroke.spans.push_back(std::move(span));
+                ++emitted_spans;
                 if(profiles&&any_profile){VectorSpanProfiles p;if(s==0)p.start=endpoints.start;if(s+1==model.subcurves.size())p.end=endpoints.end;projected_profiles.push_back(std::move(p));}}
         }
         result.push_back(std::move(stroke));

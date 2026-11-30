@@ -65,3 +65,23 @@ static BOOL worker_map_name(const BYTE scene[32],const BYTE prefs[32],wchar_t na
     if(!sha(inputs,sizeof(inputs),key))return FALSE;
     worker_frame_name(key,name);wcscpy(name+66,L".map");return TRUE;
 }
+
+// Exposure identity is independent of the sheet serialization and timeline position.
+// Context slots are MN6, AppColor and AppVecSetting (zero if absent).
+static BOOL motion_source_key(const wchar_t* path,const BYTE content[32],BYTE out[32]){
+    const wchar_t* ext=wcsrchr(path,L'.');
+    if(!ext)ext=L"";
+    Digest d;if(!hash_init(&d))return FALSE;
+    BOOL ok=add(&d,content,32);
+    while(*ext){WCHAR ch=*ext++;if(ch>=L'A'&&ch<=L'Z')ch+=L'a'-L'A';ok=ok&&add(&d,&ch,sizeof(ch));}
+    return finish(&d,out)&&ok;
+}
+static BOOL exposure_key(const BYTE prefs[32],const BYTE context[3][32],const BYTE sources[][32],
+                         DWORD count,BOOL missing,DWORD width,DWORD height,BYTE out[32]){
+    const char format[]="Stylos-exposure-2";
+    DWORD fields[]={width,height,count,missing!=0};
+    Digest d;if(count>MaxFrameInputs||!hash_init(&d))return FALSE;
+    BOOL ok=add(&d,format,sizeof(format))&&add(&d,fields,sizeof(fields))&&add(&d,prefs,32)
+           &&add(&d,context,96)&&(!count||add(&d,sources,count*32));
+    return finish(&d,out)&&ok;
+}

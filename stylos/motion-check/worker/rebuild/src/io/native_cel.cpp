@@ -155,12 +155,25 @@ Bytes preview(const DocumentData& doc,Raster source,int compression,bool v5=fals
     return w.data;
 }
 }
-DocumentData decode_cel(std::span<const std::uint8_t> bytes){
-    Reader r(bytes);auto magic=r.bytes(4);
+namespace {
+void read_cel_header(Reader& r, DocumentData& d, bool keep_preview){
+    const auto magic=r.bytes(4);
     if(magic!=ascii("CCEL")&&magic!=ascii("CDGA"))throw FormatError(0,"Not a CCEL/CDGA document");
-    DocumentData d;d.dga=magic==ascii("CDGA");d.version=r.u16();
+    d.dga=magic==ascii("CDGA");d.version=r.u16();
     if((d.version>>8)>1)throw FormatError(4,"Unsupported future document version");
-    d.preview=r.section().rest();d.base=base(r.section());
+    auto preview=r.section();
+    if(keep_preview)d.preview=preview.rest();
+    d.base=base(r.section());
+}
+}
+BaseInfo decode_cel_base(std::span<const std::uint8_t> bytes){
+    Reader r(bytes);DocumentData header;
+    read_cel_header(r,header,false);
+    return std::move(header.base);
+}
+DocumentData decode_cel(std::span<const std::uint8_t> bytes){
+    Reader r(bytes);DocumentData d;
+    read_cel_header(r,d,true);
     auto layers=r.section();const auto count=layers.i32();d.current_layer=layers.i32();
     layers.require_count(count,8);validate_index(d.current_layer,count,layers);
     for(int i=0;i<count;++i){const auto family=layers.u32();d.layers.push_back(layer(family,layers.section()));}

@@ -1,5 +1,6 @@
 #pragma once
 #include "motion_check.hpp"
+#include "preview.hpp"
 #include "score_workflow.hpp"
 
 namespace retas {
@@ -42,6 +43,14 @@ struct ScoreMotionSettingsResult {
 ScoreMotionSettingsResult accept_score_motion_settings(int dialog_result,
     bool whole_enabled, const MotionCheckSettings&, std::span<const PrefRecord> old = {});
 
+// Nontransparent pixel runs in unscaled Score coordinates, in row order.
+struct PreparedMotionCel {
+    struct Run { int x{},y{}; std::size_t begin{},end{}; };
+    std::vector<Run> runs;
+    std::vector<PreviewPixel> pixels;
+    bool missing{};
+};
+
 // Snapshots Score data, CF06 entries, paths, settings and codec descriptors.
 // Files are loaded lazily (ShowAll also probes them for page dimensions).
 // No borrowed document/root survives construction. Commands1/2 navigate
@@ -57,6 +66,8 @@ public:
         MotionCheckSettings = {}, ScoreMotionRange = {},
         BatchImageCodecs = default_batch_image_codecs(), ScoreMotionAudio = {},
         std::stop_token = {}, ScoreMotionRenderer = ScoreMotionRenderer::PaintMan);
+    ScoreMotionCheckSession(int width,int height,MotionCheckSettings settings,
+                            std::vector<std::filesystem::path> live_sources,bool missing);
     ~ScoreMotionCheckSession();
     ScoreMotionCheckSession(const ScoreMotionCheckSession&) = delete;
     ScoreMotionCheckSession& operator=(const ScoreMotionCheckSession&) = delete;
@@ -65,8 +76,13 @@ public:
     // Independent frame jobs share the frozen exposure plan. Do not call tick or
     // close concurrently. The visitor receives the exact bytes used to decode each cel.
     using SourceVisitor = std::function<void(const std::filesystem::path&,std::span<const std::uint8_t>)>;
-    Raster render_frame(std::size_t frame,const SourceVisitor& = {},std::stop_token = {}) const;
+    using CelLookup = std::function<const PreparedMotionCel&(const std::filesystem::path&)>;
+    std::vector<std::filesystem::path> cel_paths(std::size_t frame,bool* missing=nullptr) const;
+    PreparedMotionCel prepare_cel(const std::filesystem::path&,const SourceVisitor&) const;
+    using Parallel = std::function<void(size_t,const std::function<void(size_t)>&)>;
+    Raster render_frame(std::size_t frame,const SourceVisitor& = {},std::stop_token = {},const CelLookup& = {},const Parallel& = {}) const;
     std::span<const std::size_t> unique_frames() const noexcept;
+    std::array<int,2> output_size() const noexcept;
     std::array<int,2> unscaled_size() const noexcept;
     std::size_t representative(std::size_t frame) const;
     std::size_t cached_frames() const noexcept;

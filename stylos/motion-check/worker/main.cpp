@@ -4,13 +4,15 @@
 #include "../src/cache_space.h"
 #include "retas/score_motion_check.hpp"
 #include "retas/preview.hpp"
+#include "cel_scheduler.hpp"
 #include <zlib.h>
 #include <array>
-#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <list>
+#include <numeric>
 #include <thread>
 #include <vector>
 
@@ -29,117 +31,269 @@ static Hash fingerprint_file(const fs::path& file){
     if(!file_digest(file.c_str(),result.data()))throw std::runtime_error("Cannot fingerprint project file");
     return result;
 }
-static std::string write_frame(const fs::path& out,DWORD frame,const retas::Raster& image,
-                        const std::vector<Hash>& inputs,const Hash& preferences){
-    BYTE key[32];wchar_t name[72];
-    if(inputs.size()>MaxFrameInputs||!worker_frame_key(frame,image.width,image.height,preferences.data(),
-       reinterpret_cast<const BYTE(*)[32]>(inputs.data()),DWORD(inputs.size()),key))
-        throw std::runtime_error("Cannot name frame");
-    worker_frame_name(key,name);
-    fs::path path=out/name;
+#include "disk_cache.hpp"
+#include "../src/motion_ipc.h"
+struct RenderResult {size_t cached{},written{},fallback{},cel_hits{},cel_renders{};};
+// Unsaved paint belongs to the live process. Keep recently composed previews
+// compressed in memory so a second display scale never writes that paint to disk.
+class LiveFrames {
+    struct Entry {Hash key;std::vector<BYTE> packed;};
+    std::list<Entry> entries_;
+    size_t used_{},limit_;
+public:
+    explicit LiveFrames(size_t limit):limit_(limit){}
+    bool read(const Hash& key,BYTE* pixels,size_t size){
+        auto it=std::find_if(entries_.begin(),entries_.end(),[&](const auto& e){return e.key==key;});
+        if(it==entries_.end())return false;
+        uLongf length=uLongf(size);
+        if(uncompress(pixels,&length,it->packed.data(),uLong(it->packed.size()))!=Z_OK||length!=size)return false;
+        entries_.splice(entries_.begin(),entries_,it);return true;
+    }
+    void store(const Hash& key,const BYTE* pixels,size_t size){
+        try{
+            uLongf capacity=compressBound(uLong(size));
+            std::vector<BYTE> packed(capacity);
+            if(compress2(packed.data(),&capacity,pixels,uLong(size),1)!=Z_OK||capacity+sizeof(Entry)>limit_)return;
+            // A large temporary from compressBound must not count as retained capacity.
+            std::vector<BYTE> retained(packed.begin(),packed.begin()+capacity);
+            const size_t charge=retained.capacity()+sizeof(Entry);
+            while(!entries_.empty()&&used_+charge>limit_){used_-=entries_.back().packed.capacity()+sizeof(Entry);entries_.pop_back();}
+            entries_.push_front({key,std::move(retained)});used_+=charge;
+        }catch(const std::bad_alloc&){entries_.clear();used_=0;}
+    }
+};
+using DirtyLoader=std::function<std::optional<retas::PreparedMotionCel>(const fs::path&)>;
+static void write_frame(const fs::path& out,const fs::path& path,const retas::Raster& image,
+                        RenderPool& pool,BYTE* shared,bool persist){
     const auto bytes=size_t(image.width)*image.height*4;
     ULARGE_INTEGER free_space{};
-    if(!GetDiskFreeSpaceExW(out.c_str(),&free_space,nullptr,nullptr)||free_space.QuadPart<128ULL*1024*1024+bytes)
+    if(!shared&&(!GetDiskFreeSpaceExW(out.c_str(),&free_space,nullptr,nullptr)||free_space.QuadPart<128ULL*1024*1024+bytes))
         throw std::runtime_error("Insufficient frame cache space");
     std::vector<BYTE> pixels(bytes);
-    for(int y=0;y<image.height;++y)for(int x=0;x<image.width;++x){
-        auto p=image.pixel(x,y);auto* row=pixels.data()+(size_t(y)*image.width+x)*4;
-        row[0]=BYTE(p.b>>8);row[1]=BYTE(p.g>>8);row[2]=BYTE(p.r>>8);row[3]=0;
-    }
+    pool.parallel((image.height+63)/64,[&](size_t band){
+        for(int y=int(band)*64;y<std::min(image.height,int(band+1)*64);++y)for(int x=0;x<image.width;++x){
+            auto p=image.pixel(x,y);auto* row=pixels.data()+(size_t(y)*image.width+x)*4;
+            row[0]=BYTE(p.b>>8);row[1]=BYTE(p.g>>8);row[2]=BYTE(p.r>>8);row[3]=0;
+        }
+    });
+    if(shared)memcpy(shared,pixels.data(),bytes);
+    if(!persist)return;
     Header header{FrameZlib,DWORD(image.width),DWORD(image.height),0,{}};
     auto digest=fingerprint(pixels);std::copy(digest.begin(),digest.end(),header.digest);
     auto capacity=compressBound(static_cast<uLong>(pixels.size()));std::vector<BYTE> packed(capacity);
     if(compress2(packed.data(),&capacity,pixels.data(),static_cast<uLong>(pixels.size()),1)!=Z_OK)
         throw std::runtime_error("Frame compression failed");
     header.size=capacity;
-    if(!store_cache_file(out.c_str(),path.c_str(),&header,sizeof(header),packed.data(),DWORD(capacity)))
+    if(!store_cache_file(out.c_str(),path.c_str(),&header,sizeof(header),packed.data(),DWORD(capacity))&&!shared)
         throw std::runtime_error("Cannot publish frame within the disk budget");
-    return path.filename().string();
+
+}
+
+static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::path& out,const CacheContext& ctx,
+        const RenderSettings& config,RenderPool& pool,MotionRequest* status=nullptr,BYTE* shared=nullptr,
+        const std::map<fs::path,Hash>* expected=nullptr,const DirtyLoader& dirty_loader={},LiveFrames* volatile_frames=nullptr){
+    const auto frames=plan.unique_frames();const auto [w,h]=plan.unscaled_size();
+    const auto& settings=plan.settings();Hash prefs{};
+    if(!worker_settings_key(100,settings.background,settings.show_score_layer,settings.darken,settings.show_shadow_layer,
+                            settings.show_all,w,h,prefs.data()))throw std::runtime_error("Cannot identify playback settings");
+    const auto cel_options=drawing_settings(settings.show_all,settings.show_shadow_layer,w,h,ctx);
+    const size_t limit=std::min(config.threads?unsigned(config.threads):std::min(4u,unsigned(render_cpus())),
+                                std::max(1u,unsigned(config.memory_mib)/128));
+    pool.set_limit(limit);
+    std::vector<std::vector<fs::path>> ordered;
+    std::vector<unsigned char> missing(frames.size());
+    std::map<fs::path,std::optional<Hash>> ids;
+    std::vector<fs::path> paths;
+    for(size_t i=0;i<frames.size();++i){
+        bool absent=false;ordered.push_back(plan.cel_paths(frames[i],&absent));missing[i]=absent;
+        for(const auto& p:ordered.back())if(ids.try_emplace(p).second)paths.push_back(p);
+    }
+    if(status)InterlockedExchange(&status->total,LONG(frames.size()));
+    pool.parallel(paths.size(),[&](size_t i){
+        const auto& p=paths[i];
+        if(expected){
+            const auto it=expected->find(p);
+            if(it!=expected->end()){ids.at(p)=it->second;return;}
+        }
+        if(fs::exists(p))ids.at(p)=source_identity(p,fingerprint_file(p));
+    });
+    RenderResult result;std::mutex log;
+    const auto mark=[&](size_t n,bool hit,bool fallback){
+        std::lock_guard guard(log);
+        if(hit)++result.cached;else if(fallback)++result.fallback;else ++result.written;
+        if(status){if(hit)InterlockedIncrement(&status->cached);if(fallback)InterlockedIncrement(&status->fallback);
+                   InterlockedIncrement(&status->completed);}
+    };
+    std::vector<Hash> keys(frames.size());std::vector<fs::path> outputs(frames.size());std::vector<unsigned char> needs(frames.size(),1);
+    pool.parallel(frames.size(),[&](size_t n){
+        std::vector<Hash> sources;bool absent=missing[n];
+        for(const auto& p:ordered[n]){auto& id=ids.at(p);if(id)sources.push_back(*id);else absent=true;}
+        if(sources.size()>MaxFrameInputs){needs[n]=0;mark(n,false,true);return;}
+        keys[n]=composed_key(prefs,ctx,sources,absent,w,h);outputs[n]=frame_path(out,keys[n]);
+        if(dirty_loader&&volatile_frames&&volatile_frames->read(keys[n],shared,size_t(w)*h*4)){needs[n]=0;mark(n,true,false);return;}
+        std::vector<BYTE> pixels;
+        try{if(!dirty_loader&&cached_pixels(outputs[n],w,h,shared?&pixels:nullptr)){
+            if(shared)memcpy(shared,pixels.data(),pixels.size());
+            needs[n]=0;mark(n,true,false);
+        }}catch(const std::bad_alloc&){/* Retry under the render memory policy. */}
+    });
+    const auto prepare=[&](const fs::path& p,std::optional<Hash>& id){
+        id=ids.at(p);
+        if(!id){retas::PreparedMotionCel cel;cel.missing=true;return cel;}
+        const auto path=drawing_path(out,*id,cel_options);
+        if(dirty_loader)if(auto paint=dirty_loader(p)){if(status)InterlockedIncrement(&status->paints);return std::move(*paint);}
+        if(auto cached=read_drawing(path,w,h)){
+            std::lock_guard guard(log);++result.cel_hits;if(status)InterlockedIncrement(&status->cel_hits);return std::move(*cached);
+        }
+        auto cel=plan.prepare_cel(p,[&](const fs::path&,auto bytes){
+            if(source_identity(p,fingerprint(bytes))!=*id)throw std::runtime_error("Drawing changed while preparing");
+        });
+        if(cel.missing)throw std::runtime_error("Drawing disappeared while preparing");
+        try{save_drawing(out,path,cel);}catch(const std::bad_alloc&){}
+        {std::lock_guard guard(log);++result.cel_renders;if(status)InterlockedIncrement(&status->cel_renders);}
+        return cel;
+    };
+    std::vector<size_t> pending,retry;
+    for(size_t n=0;n<frames.size();++n)if(needs[n])pending.push_back(n);
+    retry.reserve(pending.size());
+    size_t concurrency=limit,peak=std::min(limit,std::max(paths.size(),frames.size()));
+    const auto render=[&](size_t n,const CelSchedule* schedule){
+        std::vector<Hash> used;
+        retas::ScoreMotionCheckSession::CelLookup lookup;
+        if(schedule)lookup=[&](const fs::path& p)->const retas::PreparedMotionCel&{return schedule->lookup(p,used,MaxFrameInputs);};
+        auto image=plan.render_frame(frames[n],[&](const fs::path& p,auto bytes){used.push_back(source_identity(p,fingerprint(bytes)));},
+                                     {},lookup,[&](size_t count,const auto& task){pool.parallel(count,task);});
+        std::vector<Hash> wanted;
+        for(auto& path:ordered[n])if(auto id=ids.at(path))wanted.push_back(*id);
+        if(used!=wanted)throw std::runtime_error("Exposure changed while rendering");
+        write_frame(out,outputs[n],image,pool,shared,!dirty_loader);
+        if(dirty_loader&&volatile_frames)volatile_frames->store(keys[n],shared,size_t(w)*h*4);
+        mark(n,false,false);
+    };
+    const auto attempt=[&](size_t n,const CelSchedule* schedule){
+        try{render(n,schedule);}
+        catch(const std::bad_alloc&){if(schedule){std::lock_guard guard(log);retry.push_back(n);return;}mark(n,false,true);}
+        catch(const std::length_error&){mark(n,false,true);}
+        catch(const retas::UnsupportedPreview&){mark(n,false,true);}
+        catch(const std::invalid_argument&){mark(n,false,true);}
+        catch(const retas::FormatError&){mark(n,false,true);}
+    };
+    while(!pending.empty()){
+        std::optional<CelSchedule> schedule;
+        try{schedule.emplace(plan,pending);}catch(const std::bad_alloc&){break;}
+        auto workers=std::min(concurrency,std::max({pending.size(),schedule->cel_count(),size_t((h+255)/256)}));
+        pool.set_limit(workers);peak=std::max(peak,workers);
+        schedule->run(pool,prepare,[&](size_t j){attempt(pending[j],&*schedule);});
+        pending.swap(retry);retry.clear();if(workers==1)break;
+        concurrency=std::max<size_t>(1,workers/2);std::sort(pending.begin(),pending.end());
+    }
+    pool.set_limit(1);
+    for(auto n:pending){if(dirty_loader)mark(n,false,true);else attempt(n,nullptr);}
+    for(size_t i=0;i<frames.size();++i)if(!shared&&fs::exists(outputs[i]))std::cout<<"Frame "<<frames[i]<<" "<<outputs[i].filename().string()<<"\n";
+    std::cerr<<"cache: finalHits="<<result.cached<<" composed="<<result.written<<" drawingHits="<<result.cel_hits
+             <<" drawingsPrepared="<<result.cel_renders<<" native="<<result.fallback<<"\n";
+    std::cout<<"Rendered "<<frames.size()-result.fallback<<" of "<<frames.size()<<" distinct exposures using "<<peak<<" threads\n";
+    return result;
+}
+
+static void saved(const fs::path& scene,const fs::path& out,const fs::path& prefs,const RenderSettings& config,
+                  RenderPool& pool,MotionRequest* status){
+    const auto scene_hash=fingerprint_file(scene);
+    CacheContext ctx;auto meta=scene;meta.replace_extension(L".mn6");
+    if(fs::exists(meta))ctx.meta=fingerprint_file(meta);
+    const auto color=prefs/L"Data/AppColor/pref.pff",vec=prefs/L"Data/AppVecSetting/pref.pff";
+    if(fs::exists(color))ctx.color=fingerprint_file(color);
+    if(fs::exists(vec))ctx.vector=fingerprint_file(vec);
+    retas::MotionCheckSettings settings;
+    const auto options=prefs/L"Data/MotionCheckDlg/pref.pff";
+    if(fs::exists(options))settings=retas::load_stylos_motion_preferences(retas::decode_preference_archive(retas::read_file(options)));
+    settings.scale=100;
+    retas::CutFolderRootLoadSettings load;load.read_only=true;load.model_root="C:\\ScoreCut";load.metadata_encoding.code_page=GetACP();
+    auto project=retas::ScoreWorkflow::open(scene,load);
+    if(!project.cut_folder())throw std::runtime_error(project.association_error());
+    retas::ScoreMotionCheckSession plan(project.document(),*project.cut_folder(),settings,{},retas::default_batch_image_codecs(),{},{},retas::ScoreMotionRenderer::Stylos260);
+    project.close();if(fingerprint_file(scene)!=scene_hash)throw std::runtime_error("Sheet changed while opening");
+    fs::create_directories(out);
+    render_plan(plan,out,ctx,config,pool,status);
+}
+
+struct View {
+    HANDLE handle{};
+    void* ptr{};
+    View(const wchar_t* name,DWORD access,size_t bytes){
+        handle=OpenFileMappingW(access,FALSE,name);
+        if(handle)ptr=MapViewOfFile(handle,access,0,0,bytes);
+    }
+    ~View(){if(ptr)UnmapViewOfFile(ptr);if(handle)CloseHandle(handle);}
+};
+static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSettings& config){
+    wchar_t name[100];ipc_name(name,parent,session,L"ctl");View ctl(name,FILE_MAP_ALL_ACCESS,sizeof(MotionRequest));
+    if(!ctl.ptr)return false;
+    auto& r=*static_cast<MotionRequest*>(ctl.ptr);
+    ipc_name(name,parent,session,L"go");HANDLE go=OpenEventW(SYNCHRONIZE,FALSE,name);
+    ipc_name(name,parent,session,L"done");HANDLE done=OpenEventW(EVENT_MODIFY_STATE,FALSE,name);
+    if(!go||!done)return false;
+    LiveFrames volatile_frames(std::min<size_t>(128ull<<20,(size_t(config.memory_mib)<<20)/8));
+    while(WaitForSingleObject(go,INFINITE)==WAIT_OBJECT_0){
+        r.success=0;
+        try{
+            if(r.version!=MotionIpcVersion||!wmemchr(r.cache,0,MAX_PATH))throw std::runtime_error("IPC version or path");
+            if(r.command==MotionSaved){
+                if(!wmemchr(r.sheet,0,MAX_PATH)||!wmemchr(r.preferences,0,MAX_PATH))throw std::runtime_error("Invalid sheet path");
+                saved(r.sheet,r.cache,r.preferences,config,pool,&r);r.success=1;
+            }else if(r.command==MotionLive&&r.width&&r.height&&r.width<=20000&&r.height<=20000&&
+                     uint64_t(r.width)*r.height<=64ull*1024*1024&&r.count<=MotionMaxSources){
+                const size_t bytes=size_t(r.width)*r.height*4;
+                surface_name(name,parent,session,r.snapshot);View output(name,FILE_MAP_WRITE,bytes);
+                if(!output.ptr)throw std::runtime_error("Cannot map foreground surface");
+                std::vector<fs::path> paths;std::map<fs::path,Hash> expected;std::map<fs::path,DWORD> paints;
+                for(DWORD i=0;i<r.count;++i){
+                    if(!wmemchr(r.sources[i],0,MAX_PATH))throw std::runtime_error("Invalid drawing path");
+                    paths.emplace_back(r.sources[i]);expected[paths.back()]=std::to_array(r.digests[i]);
+                    if(r.dirty[i])paints.try_emplace(paths.back(),i);
+                }
+                retas::MotionCheckSettings settings;settings.scale=100;settings.background=r.background;settings.darken=r.darken;
+                settings.show_all=r.show_all;settings.show_shadow_layer=r.shadow;settings.show_score_layer=WORD(r.bank);
+                retas::ScoreMotionCheckSession plan(r.width,r.height,settings,std::move(paths),r.missing!=0);
+                CacheContext ctx{std::to_array(r.context[0]),std::to_array(r.context[1]),std::to_array(r.context[2])};
+                DirtyLoader loader;
+                if(!paints.empty())loader=[&](const fs::path& path)->std::optional<retas::PreparedMotionCel>{
+                    auto it=paints.find(path);if(it==paints.end())return {};
+                    wchar_t leaf[100];dirty_name(leaf,parent,r.snapshot,it->second);View source(leaf,FILE_MAP_READ,bytes);
+                    if(!source.ptr)throw std::runtime_error("Live drawing unavailable");
+                    const auto* pixels=static_cast<const retas::PreviewPixel*>(source.ptr);
+                    retas::PreparedMotionCel cel;
+                    for(DWORD y=0;y<r.height;++y){
+                        const auto* row=pixels+size_t(y)*r.width;
+                        for(DWORD x=0;x<r.width;){
+                            while(x<r.width&&!row[x].a)++x;const DWORD left=x;
+                            while(x<r.width&&row[x].a)++x;
+                            if(x>left){auto begin=cel.pixels.size();cel.pixels.insert(cel.pixels.end(),row+left,row+x);
+                                cel.runs.push_back({int(left),int(y),begin,cel.pixels.size()});}
+                        }
+                    }
+                    return cel;
+                };
+                auto result=render_plan(plan,r.cache,ctx,config,pool,&r,static_cast<BYTE*>(output.ptr),&expected,loader,&volatile_frames);
+                r.success=result.fallback==0;
+            }
+        }catch(const std::exception& e){std::cerr<<e.what()<<"\n";}
+        SetEvent(done);
+    }
+    CloseHandle(go);CloseHandle(done);return true;
 }
 int wmain(int argc,wchar_t** argv){
-    if(argc!=4&&argc!=5){std::cerr<<"Usage: StylosRender64.exe scene.sxf cache-dir preference-dir [parent-pid]\n";return 2;}
     try{
-        auto config=render_settings();
-        limit_renderer_memory(config.memory_mib);
-        if(argc==5){
-            HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,std::stoul(argv[4]));
-            if(!parent)return 2;
+        auto config=render_settings();limit_renderer_memory(config.memory_mib);
+        const auto count=std::min(config.threads?unsigned(config.threads):std::min(4u,unsigned(render_cpus())),std::max(1u,unsigned(config.memory_mib)/128u));
+        RenderPool pool(count);
+        const bool serve=argc==4&&!wcscmp(argv[1],L"--serve");
+        if(serve||argc==5){
+            DWORD id=std::stoul(argv[serve?2:4]);HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,id);if(!parent)return 2;
             std::thread([parent]{if(WaitForSingleObject(parent,INFINITE)==WAIT_OBJECT_0)ExitProcess(0);CloseHandle(parent);}).detach();
         }
-        const fs::path scene=fs::absolute(argv[1]),out=argv[2],prefs=argv[3];
-        std::vector<fs::path> files{scene};auto meta=scene;meta.replace_extension(L".mn6");
-        if(fs::exists(meta))files.push_back(meta);
-        for(auto leaf:{L"AppColor",L"AppVecSetting"}){const auto f=prefs/L"Data"/leaf/L"pref.pff";if(fs::exists(f))files.push_back(f);}
-        std::vector<Hash> base;for(const auto& f:files)base.push_back(fingerprint_file(f));
-        const auto settings_file=prefs/L"Data"/L"MotionCheckDlg"/L"pref.pff";
-        retas::MotionCheckSettings settings;Hash settings_hash{};
-        if(fs::exists(settings_file)){
-            auto bytes=retas::read_file(settings_file);
-            settings=retas::load_stylos_motion_preferences(retas::decode_preference_archive(bytes));
-        }
-        retas::CutFolderRootLoadSettings load;load.read_only=true;load.model_root="C:\\ScoreCut";
-        load.metadata_encoding.code_page=GetACP();
-        auto project=retas::ScoreWorkflow::open(scene,load);
-        if(!project.cut_folder())throw std::runtime_error(project.association_error());
-        retas::ScoreMotionCheckSession plan(project.document(),*project.cut_folder(),settings,{},
-            retas::default_batch_image_codecs(),{},{},retas::ScoreMotionRenderer::Stylos260);
-        const auto geometry=plan.unscaled_size();
-        if(!worker_settings_key(settings.scale,settings.background,settings.show_score_layer,settings.darken,
-                                settings.show_shadow_layer,settings.show_all,geometry[0],geometry[1],settings_hash.data()))
-            throw std::runtime_error("Cannot fingerprint rendering settings");
-        const auto count=project.document().data().general.frame_count;
-        std::vector<DWORD> representatives;representatives.reserve(count);
-        for(int i=0;i<count;++i)representatives.push_back(DWORD(plan.representative(i)));
-        project.close();
-        for(size_t i=0;i<files.size();++i)if(fingerprint_file(files[i])!=base[i])throw std::runtime_error("Project changed while opening");
-        fs::create_directories(out);
-        wchar_t map_name[72];
-        if(!worker_map_name(base.front().data(),settings_hash.data(),map_name))throw std::runtime_error("Cannot name exposure map");
-        const auto map=out/map_name;const DWORD map_size=DWORD(representatives.size()*sizeof(DWORD));Hash check{};
-        if(!sha(representatives.data(),map_size,check.data())||
-           !store_cache_file(out.c_str(),map.c_str(),check.data(),DWORD(check.size()),representatives.data(),map_size))
-            throw std::runtime_error("Cannot publish exposure map");
-        const auto frames=plan.unique_frames();std::atomic_size_t next{};std::atomic_bool failed{};
-        std::mutex log;std::vector<std::jthread> pool;
-        const unsigned cpus=render_cpus();
-        const unsigned requested=config.threads?config.threads:std::min(4u,cpus);
-        const auto threads=std::min<size_t>({frames.size(),requested,std::max(1u,unsigned(config.memory_mib)/128u)});
-        std::cerr<<"Renderer limits: threads="<<threads<<" memoryMiB="<<config.memory_mib<<" diskMiB="<<config.disk_mib<<"\n";
-        std::vector<size_t> retry;retry.reserve(frames.size());
-        size_t native_frames=0;
-        const auto fallback=[&](size_t n,const std::exception& e){
-            std::lock_guard guard(log);
-            ++native_frames;
-            std::cerr<<"Native playback for frame "<<frames[n]<<": "<<e.what()<<"\n";
-        };
-        const auto render=[&](size_t n){
-            auto inputs=base;
-            auto pixels=plan.render_frame(frames[n],[&](const fs::path&,std::span<const std::uint8_t> bytes){
-                if(inputs.size()>=MaxFrameInputs)throw std::length_error("Too many frame inputs");
-                inputs.push_back(fingerprint(bytes));
-            });
-            const auto name=write_frame(out,DWORD(frames[n]),pixels,inputs,settings_hash);
-            std::lock_guard guard(log);std::cout<<"Frame "<<frames[n]<<" "<<name<<"\n";
-        };
-        for(size_t i=0;i<threads;++i)pool.emplace_back([&]{
-            while(!failed){
-                const auto n=next.fetch_add(1);if(n>=frames.size())break;
-                try{render(n);}
-                catch(const std::bad_alloc&){std::lock_guard guard(log);retry.push_back(n);}
-                catch(const std::length_error& e){fallback(n,e);}
-                catch(const retas::UnsupportedPreview& e){fallback(n,e);}
-                catch(const std::exception& e){failed=true;std::lock_guard guard(log);std::cerr<<"Frame "<<frames[n]<<": "<<e.what()<<"\n";}
-            }
-        });
-        pool.clear();if(failed)return 1;
-        for(const auto n:retry){
-            try{render(n);}
-            catch(const std::bad_alloc& e){fallback(n,e);}
-            catch(const std::length_error& e){fallback(n,e);}
-            catch(const retas::UnsupportedPreview& e){fallback(n,e);}
-        }
-        std::cout<<"Rendered "<<frames.size()-native_frames<<" of "<<frames.size()
-                 <<" distinct exposures using "<<threads<<" threads\n";
+        if(serve)return service(std::stoul(argv[2]),std::stoul(argv[3]),pool,config)?0:2;
+        if(argc!=4&&argc!=5)return 2;
+        saved(fs::absolute(argv[1]),argv[2],argv[3],config,pool,nullptr);return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
-    return 0;
 }
