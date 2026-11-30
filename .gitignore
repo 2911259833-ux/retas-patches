@@ -75,6 +75,10 @@
 !/better-canvas/bench/results.csv
 !/better-canvas/CanvasInput.c
 !/better-canvas/README.md
+!/better-canvas/canvas-flip/
+!/better-canvas/canvas-flip/*.S
+!/better-canvas/canvas-flip/*.py
+!/better-canvas/canvas-flip/README.md
 !/better-canvas/fast-navigation/
 !/better-canvas/fast-navigation/README.md
 !/better-canvas/fast-navigation/plugin.json

@@ -1,0 +1,7 @@
+{
+  "schema": 3,
+  "host": "stylos-2.6.0-x86",
+  "id": "canvas-flip",
+  "name": "画布翻转（屏幕轴）",
+  "version": "0.1.0"
+}

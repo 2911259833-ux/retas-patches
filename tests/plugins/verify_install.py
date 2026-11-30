@@ -77,7 +77,7 @@ def main():
         bad=package("occupied",dict(edits=[dict(rva=fixed["rva"],expected="a.bin",data="b.bin")]),
                     {"a.bin":src,"b.bin":bytes([src[0]^1])})
         run("--install",bad,ok=False);assert digest(exe)==boot
-        for name in ("Rotation-Shortcuts","Mousewheel-Zoom","Fast-Navigation","Better-Canvas-Display",
+        for name in ("Canvas-Flip","Rotation-Shortcuts","Mousewheel-Zoom","Fast-Navigation","Better-Canvas-Display",
                      "Native-Tablet","Windows-Ink","Motion-Check","Inbetween","High-DPI"):
             run("--install",a.packages/("Stylos-"+name+"-x86.zip"),ok=name!="High-DPI" or a.high_dpi)
         full=digest(exe);listing=run("--list")

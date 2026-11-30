@@ -7,6 +7,7 @@
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
 | 为摄影表播放提前准备画面 | [运动检查与后台预渲染](motion-check.md) |
 | 连续旋转或缩放时使用快速预览 | [快速导航](../../better-canvas/fast-navigation/README.md) |
+| 沿屏幕轴翻转已旋转的画布 | [画布翻转](../../better-canvas/canvas-flip/README.md) |
 | 调整缩放画布时线条的显示效果 | [画布显示](anti-alias.md) |
 | 按中割比对齐两张旋转或缩放过的参考图 | [中割对位](inbetween.md) |
 | 用原生 WinTab 驱动修正笔尖落点 | [原生数位板坐标修正](tablet-native.md) |
