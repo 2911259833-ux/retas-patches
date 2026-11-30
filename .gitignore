@@ -33,6 +33,12 @@
 !/better-canvas/zoom/anti-alias/src/*.def
 
 # Other maintained Stylos patches
+!/stylos/hover-plane-picker/
+!/stylos/hover-plane-picker/*.c
+!/stylos/hover-plane-picker/*.h
+!/stylos/hover-plane-picker/README.md
+!/stylos/hover-plane-picker/build.json
+!/stylos/hover-plane-picker/plugin.json
 !/stylos/tablet-native/
 !/stylos/tablet-native/*.c
 !/stylos/tablet-native/*.S
