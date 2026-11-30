@@ -1,0 +1,8 @@
+{
+  "schema": 3,
+  "host": "stylos-2.6.0-x86",
+  "id": "hold-rotate-eraser",
+  "name": "按住旋转画布与 Wacom 临时橡皮",
+  "version": "0.4.0",
+  "module": "StylosHoldRotateManaged.dll"
+}
