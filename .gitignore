@@ -172,6 +172,20 @@
 !/stylos/*/build_image.py
 !/retas-devkit/reference-hashes.json
 !/stylos/rotation-scale-inbetween/precision.S
+# Ridiculous Inbetweener sources and licensed assets
+!/stylos/ridiculous-inbetweener/
+!/stylos/ridiculous-inbetweener/*.[ch]
+!/stylos/ridiculous-inbetweener/assets.S
+!/stylos/ridiculous-inbetweener/README.md
+!/stylos/ridiculous-inbetweener/build.json
+!/stylos/ridiculous-inbetweener/plugin.json
+!/stylos/ridiculous-inbetweener/assets/
+!/stylos/ridiculous-inbetweener/assets/blip.png
+!/stylos/ridiculous-inbetweener/assets/boom.png
+!/stylos/ridiculous-inbetweener/assets/newline.png
+!/stylos/ridiculous-inbetweener/assets/GravityBold8.ttf
+!/stylos/ridiculous-inbetweener/assets/LICENSE-ridiculous-coding.txt
+
 # Stylos CrossOver compatibility plugins
 !/stylos/cross-over-mac/
 !/stylos/cross-over-mac/README.md

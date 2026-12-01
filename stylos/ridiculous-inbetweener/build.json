@@ -1,0 +1,22 @@
+{
+  "package": "Ridiculous-Inbetweener-x86.zip",
+  "sources": [
+    "stylos/ridiculous-inbetweener/sparks.c",
+    "stylos/ridiculous-inbetweener/sprites.c",
+    "stylos/ridiculous-inbetweener/labels.c",
+    "stylos/ridiculous-inbetweener/assets.S"
+  ],
+  "defines": [
+    "WINVER=0x0a00"
+  ],
+  "libraries": [
+    "advapi32",
+    "ole32",
+    "uuid",
+    "windowscodecs",
+    "imm32"
+  ],
+  "notices": [
+    "assets/LICENSE-ridiculous-coding.txt"
+  ]
+}
