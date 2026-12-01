@@ -27,6 +27,7 @@ enum {
   ReplayMarker = 0x02000000,
   EnableControl = 4500,
   KeyControl,
+  BindingHint,
   ActiveToolDocument = 0x84de0,
   SelectedLayer = 0x212af0,
   NativeDynamicCast = 0x35b3fe,
@@ -998,6 +999,73 @@ static HWND control(HWND page, HFONT font, const WCHAR* type,
   return child;
 }
 
+#include "./native_shortcut.h"
+
+static const RetasShortcutsV2* shortcut_service;
+static const WCHAR shortcut_help[] =
+    L"点击输入框后直接按键。支持单键及 Ctrl、Shift、Alt 组合。";
+
+static DWORD shortcut_chord(DWORD hotkey) {
+  DWORD mods = HIBYTE(hotkey);
+  return LOBYTE(hotkey) | ((mods & HOTKEYF_CONTROL) ? 256 : 0) |
+         ((mods & HOTKEYF_SHIFT) ? 512 : 0) | ((mods & HOTKEYF_ALT) ? 1024 : 0);
+}
+
+static BOOL check_preference_key(HWND page) {
+  DWORD key = SendDlgItemMessageW(page, KeyControl, HKM_GETHOTKEY, 0, 0);
+  WCHAR hint[192];
+  const WCHAR* message = shortcut_help;
+  if (key && !valid_binding(key)) {
+    message = L"请选择一个主键，或清空此绑定。";
+  } else if (shortcut_service && key) {
+    RetasKeyOwner owner;
+    RetasKeyStatus result = shortcut_service->query(
+        RETAS_KEYS_LIVE, HoverCommand, shortcut_chord(key), &owner);
+    if (result == RETAS_KEY_OCCUPIED) {
+      wsprintfW(hint, L"已分配给「%s」，请更换快捷键或先清除原绑定。",
+                owner.label);
+      message = hint;
+    } else if (result != RETAS_KEY_FREE) {
+      message = L"暂时无法读取 Stylos 快捷键，请稍后重试。";
+    }
+  }
+  SetDlgItemTextW(page, BindingHint, message);
+  return message == shortcut_help;
+}
+
+static LRESULT CALLBACK preference_page(HWND page, UINT msg, WPARAM wp,
+                                        LPARAM lp) {
+  if (msg == WM_COMMAND && LOWORD(wp) == KeyControl &&
+      HIWORD(wp) == EN_CHANGE) {
+    check_preference_key(page);
+    return 0;
+  }
+  return DefWindowProcW(page, msg, wp, lp);
+}
+
+static LRESULT CALLBACK preference_dialog(HWND dialog, UINT msg, WPARAM wp,
+                                          LPARAM lp, UINT_PTR id,
+                                          DWORD_PTR data) {
+  HWND page = (HWND)data;
+  if (msg == WM_COMMAND && LOWORD(wp) == IDOK && IsWindow(page)) {
+    DWORD key = SendDlgItemMessageW(page, KeyControl, HKM_GETHOTKEY, 0, 0);
+    if ((shortcut_chord(key) != shortcut_chord(settings.hotkey) ||
+         (!settings.enabled &&
+          IsDlgButtonChecked(page, EnableControl) == BST_CHECKED)) &&
+        !check_preference_key(page)) {
+      WCHAR hint[192];
+      GetDlgItemTextW(page, BindingHint, hint, ARRAYSIZE(hint));
+      MessageBoxW(dialog, hint, L"悬停选色", MB_OK | MB_ICONWARNING);
+      if (IsWindowVisible(page))
+        SetFocus(GetDlgItem(page, KeyControl));
+      return 0;
+    }
+  }
+  if (msg == WM_NCDESTROY)
+    RemoveWindowSubclass(dialog, preference_dialog, id);
+  return DefSubclassProc(dialog, msg, wp, lp);
+}
+
 static HWND WINAPI create_page(HWND dialog, RECT area) {
   HWND page =
       CreateWindowExW(WS_EX_CONTROLPARENT, page_class, L"", WS_CHILD, area.left,
@@ -1017,20 +1085,46 @@ static HWND WINAPI create_page(HWND dialog, RECT area) {
   HWND key = control(page, font, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER,
                      KeyControl, 112, 44, key_width, 25);
   SendMessageW(key, HKM_SETHOTKEY, settings.hotkey, 0);
-  control(page, font, L"Static",
-          L"点击输入框后直接按键。支持单键及 Ctrl、Shift、Alt 组合。", 0, 0, 12,
-          79, width - 24, 34);
+  control(page, font, L"Static", shortcut_help, 0, BindingHint, 12, 79,
+          width - 24, 34);
   control(page, font, L"Static", L"色块自动跟随当前画稿工具调板中的 1–8 槽位。",
           0, 0, 12, 120, width - 24, 34);
+  if (!SetWindowSubclass(dialog, preference_dialog, HoverCommand,
+                         (DWORD_PTR)page)) {
+    DestroyWindow(page);
+    return NULL;
+  }
+  check_preference_key(page);
   return page;
 }
 
-#include "./native_shortcut.h"
-
-static void WINAPI accept_page(HWND page) {
+static DWORD WINAPI read_tool_key(void) {
+  return shortcut_chord(settings.hotkey);
+}
+static DWORD picker_key(DWORD chord) {
+  return MAKEWORD(LOBYTE(chord), ((chord & 256) ? HOTKEYF_CONTROL : 0) |
+                                     ((chord & 512) ? HOTKEYF_SHIFT : 0) |
+                                     ((chord & 1024) ? HOTKEYF_ALT : 0));
+}
+static BOOL WINAPI valid_tool_key(DWORD chord) {
+  return !chord || valid_binding(picker_key(chord));
+}
+static BOOL WINAPI save_tool_key(DWORD chord) {
   Settings draft = settings;
+  draft.hotkey = picker_key(chord);
+  return save_settings(draft);
+}
+static void WINAPI accept_page(HWND page) {
   DWORD key = SendDlgItemMessageW(page, KeyControl, HKM_GETHOTKEY, 0, 0);
-  if (valid_binding(key))
+  if (shortcut_service && shortcut_chord(key) != read_tool_key() &&
+      shortcut_service->assign(RETAS_KEYS_LIVE, HoverCommand,
+                               shortcut_chord(key), NULL) != RETAS_ASSIGN_OK) {
+    MessageBoxW(GetParent(page), L"未能保存悬停选色快捷键。", L"悬停选色",
+                MB_ICONWARNING);
+    return;
+  }
+  Settings draft = settings;
+  if (!key || valid_binding(key))
     draft.hotkey = key;
   draft.enabled = IsDlgButtonChecked(page, EnableControl) == BST_CHECKED;
   save_settings(draft);
@@ -1052,7 +1146,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_HOTKEY_CLASS};
   InitCommonControlsEx(&controls);
   WNDCLASSW settings_window = {0}, popup_window = {0};
-  settings_window.lpfnWndProc = DefWindowProcW;
+  settings_window.lpfnWndProc = preference_page;
   settings_window.hInstance = module;
   settings_window.hbrBackground = GetSysColorBrush(COLOR_3DFACE);
   settings_window.lpszClassName = page_class;
@@ -1087,7 +1181,14 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   if (corners && !SetWindowRgn(popup, corners, FALSE))
     DeleteObject(corners);
   load_settings();
-  install_native_shortcut();
+  shortcut_service = host->service(RETAS_SHORTCUT_SERVICE_V2);
+  const RetasShortcuts* keys = shortcut_service
+                                   ? &shortcut_service->registration
+                                   : host->service(RETAS_SHORTCUT_SERVICE);
+  const RetasToolShortcut tool = {HoverCommand,   L"悬停选色",   read_tool_key,
+                                  valid_tool_key, save_tool_key, VK_F8};
+  if (!keys || !keys->tool(&tool))
+    install_native_shortcut();
   plugin->message = on_message;
   plugin->canvas_tile = canvas_tile;
   plugin->create_page = create_page;

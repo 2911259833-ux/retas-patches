@@ -11,6 +11,17 @@
 !/.github/
 !/.github/pull_request_template.md
 
+!/stylos/shortcut-backup/
+!/stylos/shortcut-backup/*.json
+!/stylos/shortcut-backup/README.md
+!/stylos/extended-shortcuts/
+!/stylos/extended-shortcuts/*.json
+!/stylos/extended-shortcuts/*.py
+!/stylos/extended-shortcuts/README.md
+!/stylos/multiple-instances/
+!/stylos/multiple-instances/*.json
+!/stylos/multiple-instances/*.py
+!/stylos/multiple-instances/README.md
 # Stylos inbetween alignment
 !/stylos/
 !/stylos/rotation-scale-inbetween/

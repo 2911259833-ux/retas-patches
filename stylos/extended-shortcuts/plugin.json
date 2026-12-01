@@ -1,0 +1,8 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "compatibleHosts": ["stylos-2.5.8-x86"],
+  "id": "extended-shortcuts",
+  "name": "扩展单键快捷键",
+  "version": "1.0.0"
+}

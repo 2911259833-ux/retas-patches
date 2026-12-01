@@ -111,6 +111,8 @@ static const char shortcut_name[] = "VIEW_HOLD_ROTATE";
 static BYTE* image;
 static UINT refresh_message;
 static DWORD trigger;
+static const RetasShortcuts* shared_keys;
+static const RetasShortcutsV2* checked_keys;
 static BYTE *pending_rotation_view, *pending_rotate;
 static BOOL free_rotation;
 static HWND cursor_window;
@@ -806,6 +808,11 @@ static Language menu_language(HMENU menu) {
 }
 
 static void ensure_rotation_menu(HWND frame) {
+  if (shared_keys) {
+    if (!shortcut_registered)
+      shortcut_registered = shared_keys->link(RotateMenuCommand, shortcut_name);
+    return;
+  }
   if (!frame)
     return;
   HMENU menu = rotation_menu(GetMenu(frame));
@@ -926,8 +933,13 @@ static void restore_native_shortcut(void) {
                       : TriggerOff;
   if (binding) {
     typedef const NativeBinding*(__thiscall * FindConflict)(BYTE*, WORD, WORD);
-    if (!((FindConflict)(image + FindNativeConflict))(
-            settings, (WORD)chord_key(binding), saved.modifiers)) {
+    BOOL available =
+        checked_keys
+            ? checked_keys->query(RETAS_KEYS_LIVE, RotateMenuCommand,
+                                  binding & 0x7ff, NULL) == RETAS_KEY_FREE
+            : !((FindConflict)(image + FindNativeConflict))(
+                  settings, (WORD)chord_key(binding), saved.modifiers);
+    if (available) {
       typedef void(__thiscall * AddBinding)(BYTE*, int, WORD, WORD);
       typedef void(__thiscall * RefreshBindings)(BYTE*);
       ((AddBinding)(image + AddNativeBinding))(settings, saved.command,
@@ -1277,7 +1289,8 @@ static BOOL install_hooks(void) {
       memcmp(image + HideBrushCursor, brush_prolog, sizeof(brush_prolog)) ||
       memcmp(image + TemporaryEraser, eraser_handoff, sizeof(eraser_handoff)))
     return FALSE;
-  for (unsigned i = 0; i < ARRAYSIZE(patches); ++i) {
+  unsigned sites = ARRAYSIZE(patches) - (shared_keys ? 1 : 0);
+  for (unsigned i = 0; i < sites; ++i) {
     const Patch* patch = &patches[i];
     if (memcmp(image + patch->rva, patch->expected, patch->length))
       return FALSE;
@@ -1287,16 +1300,16 @@ static BOOL install_hooks(void) {
   // reverse order so sites on the same page keep its original protection.
   DWORD protections[ARRAYSIZE(patches)], ignored;
   unsigned opened = 0;
-  while (opened < ARRAYSIZE(patches)) {
+  while (opened < sites) {
     const Patch* patch = &patches[opened];
     if (!VirtualProtect(image + patch->rva, patch->length,
                         PAGE_EXECUTE_READWRITE, &protections[opened]))
       break;
     ++opened;
   }
-  BOOL installed = opened == ARRAYSIZE(patches);
+  BOOL installed = opened == sites;
   if (installed) {
-    for (unsigned i = 0; i < ARRAYSIZE(patches); ++i) {
+    for (unsigned i = 0; i < sites; ++i) {
       const Patch* patch = &patches[i];
       BYTE* site = image + patch->rva;
       uint32_t target = (uint32_t)(uintptr_t)patch->target;
@@ -1321,6 +1334,18 @@ static BOOL install_hooks(void) {
   return installed;
 }
 
+static DWORD WINAPI read_rotation_key(void) {
+  return trigger & 0x7ff;
+}
+static BOOL WINAPI valid_rotation_key(DWORD value) {
+  DWORD saved = value ? ChordFlag | value : 0;
+  return valid_binding(saved) && !space_reserved(saved);
+}
+static BOOL WINAPI save_rotation_key(DWORD value) {
+  return save_binding(watched_frame, (Language){.chinese = TRUE},
+                      value ? ChordFlag | value : 0);
+}
+
 BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   if (!host || !plugin || host->abi != RETAS_PLUGIN_ABI ||
       plugin->abi != RETAS_PLUGIN_ABI || plugin->size < sizeof(*plugin))
@@ -1328,6 +1353,14 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   image = (BYTE*)GetModuleHandleW(NULL);
   refresh_message =
       RegisterWindowMessageW(L"RETAS Stylos Hold Rotate Refresh Cursor");
+  checked_keys = host->service(RETAS_SHORTCUT_SERVICE_V2);
+  shared_keys = checked_keys ? &checked_keys->registration
+                             : host->service(RETAS_SHORTCUT_SERVICE);
+  const RetasToolShortcut tool = {RotateMenuCommand, L"快速旋转",
+                                  read_rotation_key, valid_rotation_key,
+                                  save_rotation_key, 256};
+  if (shared_keys && !shared_keys->tool(&tool))
+    return FALSE;
   if (!image || !refresh_message || !install_hooks())
     return FALSE;
   load_trigger();

@@ -188,10 +188,16 @@ void DispatchCanvasInput(MSG *message, BOOL wheel, BOOL rotate)
 #ifndef RETAS_WHEEL_ONLY
         if (rotate && !native_shortcuts && message->hwnd)
             native_shortcuts = InstallStylosShortcuts(canvas_image, message->hwnd);
-        if ((rotate && native_shortcuts && (message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN)
-                && DispatchStylosShortcut(message))
-            || (rotate && !native_shortcuts && message->message == WM_KEYDOWN && rotate_from_key(message)))
-            message->message = WM_NULL;
+        if (rotate && native_shortcuts &&
+            (message->message == WM_KEYDOWN ||
+             message->message == WM_SYSKEYDOWN) &&
+            DispatchStylosShortcut(message))
+          message->message = WM_NULL;
+#ifndef STYLOS_MANAGER_INPUT
+        else if (rotate && !native_shortcuts &&
+                 message->message == WM_KEYDOWN && rotate_from_key(message))
+          message->message = WM_NULL;
+#endif
         if (rotate && message->message == WM_PAINT) {
             prepare_rotation_buttons(message->hwnd);
         }

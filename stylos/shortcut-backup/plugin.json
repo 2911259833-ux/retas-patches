@@ -1,0 +1,9 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "compatibleHosts": ["stylos-2.5.8-x86"],
+  "id": "shortcut-backup",
+  "name": "快捷键备份",
+  "version": "1.0.0",
+  "managerFeature": "shortcut-backup"
+}

@@ -4,6 +4,9 @@
 
 | 要完成的工作 | 使用手册 |
 |---|---|
+| 管理带日期的快捷键备份，导入、恢复键位 | [快捷键备份](../../stylos/shortcut-backup/) |
+| 为命令单独分配方括号等标点键 | [扩展单键快捷键](../../stylos/extended-shortcuts/) |
+| 同时启动多个 Stylos 窗口 | [允许多开](../../stylos/multiple-instances/) |
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
 | 为打字、作画和快捷键显示动画特效 | [Ridiculous Inbetweener（神经病中割）](../../stylos/ridiculous-inbetweener/README.md) |
 | 为摄影表播放提前准备画面 | [运动检查与后台预渲染](motion-check.md) |

@@ -1,5 +1,10 @@
-#include <windows.h>
 #include <string.h>
+#include <windows.h>
+
+#include "../../retas-devkit/plugin.h"
+#ifdef STYLOS_MANAGER_INPUT
+extern const RetasHost* canvasHost;
+#endif
 
 typedef LRESULT (CALLBACK *Subclass)(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 typedef BOOL (WINAPI *SetSubclass)(HWND, Subclass, UINT_PTR, DWORD_PTR);
@@ -150,6 +155,17 @@ static BOOL add_binding(unsigned char *settings, int command, Key key)
         if (items[i]->binding.key == key.key && items[i]->binding.modifiers == key.modifiers)
             return FALSE;
     }
+#ifdef STYLOS_MANAGER_INPUT
+    const RetasShortcutsV2* keys =
+        canvasHost ? canvasHost->service(RETAS_SHORTCUT_SERVICE_V2) : NULL;
+    if (keys) {
+      WORD vk = ((WORD(__cdecl*)(UINT))(image + VirtualKeyForBinding))(key.key);
+      if (!vk ||
+          keys->query(RETAS_KEYS_LIVE, command,
+                      vk | ((DWORD)key.modifiers << 8), NULL) != RETAS_KEY_FREE)
+        return FALSE;
+    }
+#endif
     Shortcut *record = ((void *(__cdecl *)(size_t))(image + NewRecord))(sizeof(Shortcut));
     if (!record)
         return FALSE;
@@ -308,9 +324,20 @@ BOOL DispatchStylosShortcut(const MSG *message)
             continue;
         unsigned int key = item->binding.key;
         unsigned int vk = ((unsigned short (__cdecl *)(unsigned int))(image + VirtualKeyForBinding))(key);
-        if (message->wParam == vk || (key >= '0' && key <= '9'
-                && message->wParam == VK_NUMPAD0 + key - '0'))
-            return run_command(item->command, message);
+        if (message->wParam == vk ||
+            (key >= '0' && key <= '9' &&
+             message->wParam == VK_NUMPAD0 + key - '0')) {
+#ifdef STYLOS_MANAGER_INPUT
+          const RetasShortcutsV2* registry =
+              canvasHost ? canvasHost->service(RETAS_SHORTCUT_SERVICE_V2)
+                         : NULL;
+          DWORD chord = (DWORD)message->wParam | (modifiers << 8);
+          if (registry && registry->query(RETAS_KEYS_LIVE, item->command, chord,
+                                          NULL) != RETAS_KEY_FREE)
+            return FALSE;
+#endif
+          return run_command(item->command, message);
+        }
     }
     return FALSE;
 }
@@ -373,10 +400,18 @@ BOOL InstallStylosShortcuts(unsigned char *base, HWND message_window)
     image = base;
     frame = candidate;
     if (!registered) {
-        for (unsigned int i = 0; i < ARRAYSIZE(commands); ++i)
-            RegisterStylosShortcut(image + LinkCommand, image + ShortcutLink,
-                commands[i].command, commands[i].name);
-        registered = TRUE;
+      const RetasShortcuts* keys = NULL;
+#ifdef STYLOS_MANAGER_INPUT
+      if (canvasHost)
+        keys = canvasHost->service(RETAS_SHORTCUT_SERVICE);
+#endif
+      for (unsigned int i = 0; i < ARRAYSIZE(commands); ++i)
+        if (keys)
+          keys->link(commands[i].command, commands[i].name);
+        else
+          RegisterStylosShortcut(image + LinkCommand, image + ShortcutLink,
+                                 commands[i].command, commands[i].name);
+      registered = TRUE;
     }
     refresh_menus(frame);
     return install_bindings();
