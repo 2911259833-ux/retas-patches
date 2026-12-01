@@ -1,17 +1,18 @@
 # retas-patches
 
-# how to install
+Stylos 插件管理器用于 RETAS STUDIO Stylos 2.6.0（Windows x86）。你可以按需安装插件，查看已安装的版本，启用或停用组件，也可以备份和恢复插件及其启用状态。
 
-## download latest release
+## 安装插件
 
-在 [GitHub Releases 最新发行页](https://github.com/kevin-zf1123/retas-patches/releases/latest) 展开 **Assets**，下载该版本的安装包。
+1. 在 GitHub 最新发行页的 **Assets** 中下载 `Stylos-Plugin-Manager-x86.zip` 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
+2. 首次安装前，先启动一次 Stylos，保存画稿并退出。运行解压后的 `StylosPluginManager.exe`，选择平时使用的 `Stylos.exe`。
+3. 点击 **从安装包安装…**，可一次选择多个插件 ZIP。点击 **应用更改**，完成后再启动 Stylos。
 
-- **管理器和组件 ZIP**：解压 `Stylos-Plugin-Manager-x86.zip`，保存画稿并退出 Stylos，运行 `StylosPluginManager.exe`，选中本机的 `Stylos.exe`。在 **从安装包安装…** 中选取组件 ZIP，点 **应用更改**，再重开 Stylos。[插件安装手册](docs/manuals/README.md#安装和停用)
-- **v0.1 独立中割版**：解压该发行页的 `Stylos-Inbetween-x86.zip`，运行 `StylosInbetween.exe`。这个版本提供独立安装器。[v0.1 发行页](https://github.com/kevin-zf1123/retas-patches/releases/tag/v0.1)
+以后可以从 Stylos 的 **编辑 → 设置 → 插件管理器…** 查看组件。导入同一插件的新版本即可更新。停用会保留安装包，方便以后重新启用。[插件安装手册](docs/manuals/README.md#安装和停用) · [管理器备份与恢复说明](plugin-manager/README.md)
 
 ## 开放插件系统与构建
 
-0.2 管理器通过界面的 **从安装包安装… → 应用更改** 安装 DevKit ZIP。插件标识、版本、实现与插入声明来自包。未安装插件时列表为空。升级 0.1.x 前请先阅读[迁移说明](plugin-manager/README.md)。
+管理器和插件分别构建。每个 DevKit 插件 ZIP 都带有自己的清单，声明插件 ID、版本和模块。管理器按清单安装组件，Stylos 启动时加载已启用的模块。
 
 | 目录 | 职责 |
 |---|---|
@@ -50,32 +51,6 @@ cmake --build build --target packages
 | Ridiculous Inbetweener（神经病中割） | [ridiculous-inbetweener](stylos/ridiculous-inbetweener/) | `Ridiculous-Inbetweener-x86.zip` |
 
 **环境设置 → 插件** 保留原有插件分类。启用相应组件后，可在相应子项调整画布显示、快速导航、中割对位和动检预渲染。
-
-[RETAS DevKit](retas-devkit/) 维护版本化宿主入口和外部工具接口；[Stylos Plugin Manager](plugin-manager/) 根据已导入插件包维护模块、插入位置和安装状态。下文是原版中割 v0.1 的介绍。
-
-## Rotation and scale inbetween alignment
-
-**Stylos 旋转缩放中割对位 · Rotation and scale inbetween alignment · Stylos 回転・拡縮を伴う中割りの位置合わせ**
-
-[下载 v0.1 / Download v0.1 / v0.1 をダウンロード](https://github.com/kevin-zf1123/retas-patches/releases/download/v0.1/Stylos-Inbetween-x86.zip)
-
-## 中文
-
-这个补丁扩展了 32 位 Windows 版 RETAS STUDIO Stylos 2.6.0 的中割对位功能。两张原画在透光台上对齐后，补丁会按指定中割比分配它们之间的旋转、缩放和平移，让两张原画在中割位置重合，当前中割画纸保持原位。可以沿用 Stylos 原有工具手动对齐，也可以在两张原画上各点两个对应特征，快速完成对齐。
-
-关闭 Stylos，先备份本机的 `Stylos.exe`。解压下载的 ZIP，运行 `StylosInbetween.exe`，选中原安装目录的主程序。安装后继续用原来的快捷方式启动。需要 .NET Framework 4.5 或更高版本。[中文使用与构建说明](stylos/rotation-scale-inbetween/README.zh-CN.md)
-
-## English
-
-This patch extends inbetween alignment in RETAS STUDIO Stylos 2.6.0 for 32-bit Windows. Once the two key drawings are aligned on the light table, the patch distributes their relative rotation, scale and translation according to the chosen inbetween fraction. Both references meet at the inbetween position while the active drawing stays in place. Align the references manually with the existing light-table tools, or use the four-point shortcut by picking the same two features on each drawing.
-
-Close Stylos and back up your installed `Stylos.exe`. Extract the ZIP, run `StylosInbetween.exe`, and select that executable. You can keep using your existing launcher. Installation requires .NET Framework 4.5 or later. The patch UI is in Simplified Chinese. [English usage and build guide](stylos/rotation-scale-inbetween/README.md)
-
-## 日本語
-
-32 ビット Windows 版 RETAS STUDIO Stylos 2.6.0 の中割りの位置合わせを拡張するパッチです。ライトテーブルで前後の原画を合わせておくと、指定した中割りの比率に応じて回転・拡縮・移動を両方の原画に振り分けます。動画用紙を動かさずに、中割りの位置で前後の原画を重ねられます。原画同士は従来のツールで手動で合わせることも、対応する特徴を各原画で 2 点ずつ指定してすばやく合わせることもできます。
-
-Stylos を終了し、使用中の `Stylos.exe` をバックアップしてください。ZIP を展開して `StylosInbetween.exe` を起動し、インストール先の `Stylos.exe` を選びます。適用後も従来のショートカットを使えます。.NET Framework 4.5 以降が必要です。パッチの画面表示は簡体字中国語です。[日本語の使い方とビルド手順](stylos/rotation-scale-inbetween/README.ja.md)
 
 ## 许可证 / License / ライセンス
 
