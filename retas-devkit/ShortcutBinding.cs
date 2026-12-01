@@ -28,6 +28,25 @@ internal static class ShortcutBinding {
         }
         return bytes;
     }
+    internal static void Validate(byte[] b){
+        Require(b!=null && b.Length>=26 && b.Length<=4*1024*1024 && BitConverter.ToInt32(b,0)==0x43524143 &&
+            BitConverter.ToUInt16(b,4)==0x100 && BitConverter.ToInt32(b,6)==4 &&
+            Encoding.ASCII.GetString(b,10,4)=="SLTS","快捷键文件格式错误。");
+        int start=14;
+        for(int section=0;section<2;section++){
+            Require(start<=b.Length-8,"快捷键区截断。");
+            int end=checked(start+4+BitConverter.ToInt32(b,start)),rows=BitConverter.ToInt32(b,start+4),pos=start+8;
+            Require(end>=pos && end<=b.Length && rows>=0 && rows<65536,"快捷键区无效。");
+            for(int i=0;i<rows;i++){
+                Require(pos<=end-4,"快捷键记录截断。");
+                int size=BitConverter.ToInt32(b,pos);
+                Require(size>=(section==0?6:5) && size<=end-pos-4,"快捷键记录长度无效。");
+                if(section==0)Require(BitConverter.ToUInt16(b,pos+4)<=size-6,"快捷键命令名越界。");
+                pos+=size+4;
+            }
+            Require(pos==end,"快捷键数量与长度不符。");start=end;
+        }
+    }
     internal static byte[] Bind(byte[] b,out char key,string command,int modifiers,string candidates) {
         Func<int,int> i32=offset=>BitConverter.ToInt32(b,offset);
         Func<int,int> u16=offset=>BitConverter.ToUInt16(b,offset);
@@ -37,17 +56,15 @@ internal static class ShortcutBinding {
         Require(end>=p && end<=b.Length-4 && rows>=0 && rows<65536,"快捷键配置的命令区无效。");
 
         var occupied=new HashSet<char>();
-        var alreadyBound=new HashSet<char>();
         for(int i=0;i<rows;++i) {
             Require(end-p>=10,"快捷键配置中的命令记录不完整。");
             int next=checked(p+4+i32(p)), len=u16(p+4), k=checked(p+6+len);
             Require(k+4<=next && next<=end,"快捷键配置中的命令记录无效。");
             string name=Encoding.ASCII.GetString(b,p+6,len);
-            if(name==command && u16(k)!=0) {key=(char)u16(k);return b;}
+            if(name==command) {key=(char)u16(k);return b;}
             if((u16(k+2)&7)==modifiers) {
                 char letter=Char.ToUpperInvariant((char)u16(k));
-                if(name==command) alreadyBound.Add(letter);
-                else occupied.Add(letter);
+                occupied.Add(letter);
             }
             p=next;
         }
@@ -59,10 +76,9 @@ internal static class ShortcutBinding {
             Require(toolsEnd-toolPos>=9,"快捷键配置中的工具记录不完整。");
             int length=i32(toolPos);
             Require(length>=5 && length<=toolsEnd-toolPos-4,"快捷键配置中的工具记录无效。");
+            if(modifiers==0)occupied.Add(Char.ToUpperInvariant((char)b[toolPos+8]));
             toolPos+=4+length;
         }
-        key=candidates.FirstOrDefault(c=>alreadyBound.Contains(c) && !occupied.Contains(c));
-        if(key!=0) return b;
         key=candidates.FirstOrDefault(c=>!occupied.Contains(c));
         Require(key!=0,"候选快捷键均已被占用，请在 Stylos 快捷键设置中释放一个候选组合。");
 

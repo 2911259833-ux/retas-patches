@@ -13,6 +13,7 @@ internal sealed class ManagerWindow:Form {
     readonly ListView list=new ListView();readonly Label status=new Label();
     readonly Button enable=new Button(),remove=new Button(),settings=new Button(),apply=new Button();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+    readonly Button backupKeys=new Button();
     bool waiting,bridgeUpdate;
     [DllImport("user32",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string message);
     [DllImport("user32")]static extern IntPtr SendMessageTimeout(IntPtr w,uint m,IntPtr op,IntPtr arg,uint flags,uint timeout,out IntPtr result);
@@ -67,10 +68,14 @@ internal sealed class ManagerWindow:Form {
             using(var f=new OpenFileDialog{Filter="插件备份|*.zip"}){
                 if(f.ShowDialog(this)!=DialogResult.OK)return;
                 if(MessageBox.Show(this,"恢复备份中的版本和启停状态？完整备份会替换插件列表，单插件备份只更新该项及其互斥项。",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-                engine.RestoreBackup(f.FileName);saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="备份已恢复。";
+                engine.RestoreBackup(f.FileName,()=>MessageBox.Show(this,Engine.ExtendedWarning,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)==DialogResult.OK);saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="备份已恢复。";
             }
         });
+        Button(maintenance,new Button(),"校验受管文件…",delegate{MessageBox.Show(this,engine.Verify(),Text);});
         Button(maintenance,new Button(),"卸载管理器…",delegate{Maintenance(true);});
+        Button(maintenance,backupKeys,"快捷键备份…",delegate{
+            using(var window=new ShortcutBackupWindow(engine))window.ShowDialog(this);
+        });
         list.SelectedIndexChanged+=(s,a)=>UpdateActions();
         list.DoubleClick+=(s,a)=>{if(settings.Enabled)Guard(OpenSettings);};
         timer.Interval=600;timer.Tick+=(s,a)=>{if(waiting && !engine.Running()){waiting=false;timer.Stop();Guard(Commit);}};
@@ -117,11 +122,15 @@ internal sealed class ManagerWindow:Form {
     void UpdateActions(){
         var p=Selected();bool installed=p!=null && draft.plugins.ContainsKey(p.id);
         enable.Enabled=remove.Enabled=installed&&!waiting;enable.Text=p!=null && draft.enabled.Contains(p.id)?"停用":"启用";
+        backupKeys.Enabled=!waiting && saved.enabled.Any(id=>saved.plugins[id].managerFeature=="shortcut-backup");
         settings.Enabled=p!=null && !String.IsNullOrEmpty(p.settings) && saved.enabled.Contains(p.id);
         apply.Enabled=Dirty();apply.Text=waiting?"取消等待":"应用更改";
         status.Text=waiting?"等待 Stylos 退出。请保存画稿并正常关闭；管理器将自动应用。":bridgeUpdate?"管理器的画布模块已更新，请应用更改。":Dirty()?"更改尚未写入。":"";
     }
-    void Commit(){var current=engine.Read();if(!current.Same(saved)||current.revision!=saved.revision){saved=current;draft=current.Duplicate();RefreshRows();throw new IOException("其他操作已改变插件状态。列表已刷新，请重新选择。");}engine.Apply(draft);bridgeUpdate=false;saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="已应用，重新打开 Stylos 后生效。";}
+    void Commit(){
+        if(Engine.WarnExtended(draft,saved) && MessageBox.Show(this,Engine.ExtendedWarning,Text,MessageBoxButtons.OKCancel,
+            MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK){RefreshRows();return;}
+        var current=engine.Read();if(!current.Same(saved)||current.revision!=saved.revision){saved=current;draft=current.Duplicate();RefreshRows();throw new IOException("其他操作已改变插件状态。列表已刷新，请重新选择。");}engine.Apply(draft);bridgeUpdate=false;saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="已应用，重新打开 Stylos 后生效。";}
     void OpenSettings(){
         var p=Selected();if(p==null)return;
         foreach(var proc in Process.GetProcessesByName("Stylos"))using(proc){
@@ -139,8 +148,13 @@ internal static class Program{
             
             string exe=System.Reflection.Assembly.GetExecutingAssembly().Location, dir=Path.GetDirectoryName(exe);
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length==1 && args[0]=="--shortcut-backups"){
+                gui=true;var target=new Engine(dir);
+                if(!target.ShortcutBackupsEnabled())throw new IOException("请先安装并启用快捷键备份插件。");
+                using(var window=new ShortcutBackupWindow(target))Application.Run(window);return 0;
+            }
             if(gui && !File.Exists(Path.Combine(dir,"Stylos.exe"))){
-                using(var f=new OpenFileDialog{Filter="Stylos.exe|Stylos.exe",Title="选择 Stylos 2.6.0 安装目录"}){
+                using(var f=new OpenFileDialog{Filter="Stylos.exe|Stylos.exe",Title="选择 Stylos 安装目录"}){
                     if(f.ShowDialog()!=DialogResult.OK)return 0;dir=Path.GetDirectoryName(f.FileName);}
                 var target=new Engine(dir);target.Recover();
                 if(target.HasLegacy){
@@ -162,7 +176,11 @@ internal static class Program{
             if(args.Length<2)throw new ArgumentException("--setup|--list <folder> | --install <folder> <zip> | --enable|--disable|--uninstall <folder> <id>");
             dir=File.Exists(args[1])?Path.GetDirectoryName(Path.GetFullPath(args[1])):args[1];var e=new Engine(dir);e.Recover();
             if(args[0]=="--migrate"){var input=Packages.FromFiles(args.Skip(2).ToArray(),false);e.Migrate(input.plugins);if(input.skipped.Count>0)Console.WriteLine(input.Notice);return 0;}
+            if(args.Length==2 && args[0]=="--verify"){Console.WriteLine(e.Verify());return 0;}
             var state=e.Read();
+            if(args.Length==3 && args[0]=="--backup-keys"){e.SaveKeys(args[2],null);return 0;}
+            if(args.Length==3 && args[0]=="--restore-keys"){e.RestoreKeys(args[2]);return 0;}
+            if(args.Length==4 && args[0]=="--import-keys"){e.SaveKeys(args[3],args[2]);return 0;}
             if(args.Length==4 && args[0]=="--backup"){e.BackupPlugin(args[2],args[3]);return 0;}
             if(args.Length==3 && args[0]=="--backup"){e.Backup(args[2]);return 0;}
             if(args.Length==3 && args[0]=="--restore"){e.RestoreBackup(args[2]);return 0;}
@@ -171,6 +189,7 @@ internal static class Program{
             if(args.Length==2 && args[0]=="--self-uninstall"){e.StartMaintenance(null,false);return 0;}
             if(args[0]=="--list"){foreach(var p in state.plugins.Values)Console.WriteLine(p.id+" "+(state.enabled.Contains(p.id)?"enabled":"disabled")+" "+p.version);return 0;}
             if(args[0]=="--setup" && args.Length==2){e.Apply(state,true);return 0;}
+            var previous=state.Duplicate();
             if(args[0]=="--install" && args.Length>=3){
                 var input=Packages.FromFiles(args.Skip(2).ToArray(),true);
                 if(input.managerUpdate!=null){e.StartMaintenance(input.managerUpdate,false);return 0;}
@@ -180,6 +199,7 @@ internal static class Program{
                 if(args.Length!=3)throw new ArgumentException("缺少插件 ID 或组件 ZIP。");
                 e.Edit(state,state.plugins[args[2]],args[0].TrimStart('-'));
             }
+            if(Engine.WarnExtended(state,previous))Console.Error.WriteLine(Engine.ExtendedWarning);
             e.Apply(state);return 0;
         }catch(Exception ex){if(gui)MessageBox.Show(ex.Message,"Stylos 插件管理器",MessageBoxButtons.OK,MessageBoxIcon.Warning);else Console.Error.WriteLine(ex.Message);return 1;}
     }

@@ -95,6 +95,28 @@ namespace Retas.DevKit {
             }
         }
 
+        // Search section bytes only. Ambiguous signatures never select a site.
+        public int Locate(string section, byte[] signature, int offset, byte[] mask=null) {
+            var part = sections.SingleOrDefault(s => s.region == section);
+            if (part == null || signature == null || signature.Length < 4 ||
+                (mask != null && (mask.Length != signature.Length || mask.Count(b=>b==255)<4)))
+                throw new InvalidDataException("Invalid section signature: " + section);
+            int anchor = mask==null ? 0 : Array.IndexOf(mask,(byte)255);
+            int found = -1;
+            for (int i = 0; i <= part.size - signature.Length; i++) {
+                if (basis[part.fileOffset + i + anchor] != signature[anchor]) continue;
+                int j = 0;
+                while (j < signature.Length &&
+                    ((basis[part.fileOffset+i+j] ^ signature[j]) & (mask==null ? 255 : mask[j]))==0) j++;
+                if (j != signature.Length) continue;
+                if (found >= 0) throw new InvalidDataException("Ambiguous signature in " + section);
+                found = i;
+            }
+            if (found < 0 || (long)found+offset < 0 || (long)found+offset >= part.size)
+                throw new InvalidDataException("Unresolved signature in " + section);
+            return checked(part.rva + found + offset);
+        }
+
         public void Reserve(string owner, int rva, int size) {
             int end = checked(rva + size);
             var section = sections.SingleOrDefault(s => rva >= s.rva && end <= (long)s.rva + s.size);
@@ -104,6 +126,13 @@ namespace Retas.DevKit {
                     throw new InvalidDataException("Patch conflict: " + owner + " / " + other.owner);
             regions.Add(new PatchRegion { owner = owner, region = "host", address = rva, rva = rva,
                 fileOffset = checked(section.fileOffset + (rva - section.rva)), size = size });
+        }
+
+        public void NameHostRange(string owner,int rva,string name) {
+            if(String.IsNullOrEmpty(name) || name=="host" || sections.Any(s=>s.region==name) ||
+                regions.Any(s=>s.owner==owner && s.region==name))throw new InvalidDataException("Duplicate or reserved region name");
+            var slot=regions.Single(s=>s.owner==owner && s.region=="host" && s.rva==rva);
+            slot.region=name;slot.address=0;
         }
 
         public PatchRegion Allocate(string owner, string name, int size) {

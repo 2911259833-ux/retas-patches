@@ -11,8 +11,9 @@ using System.Web.Script.Serialization;
 internal sealed class Shortcut {public string command,candidates;public int modifiers;}
 internal sealed class Plugin {
     public int schema, order, legacyPage;
-    public string id,name,version,host,module,settings,exclusive;
-    public string[] files,assets,conflicts;
+    public string id,name,version,host,module,settings,exclusive,managerFeature;
+    public string[] files,assets,conflicts,compatibleHosts;
+    public Dependency[] requires;
     public Shortcut[] shortcuts;
     [ScriptIgnore] public string hash;
     [ScriptIgnore] public byte[] archive;
@@ -126,11 +127,15 @@ internal static class Packages {
         byte[] meta;
         if(!members.TryGetValue("plugin.json",out meta) || meta.Length>65536)throw new InvalidDataException("缺少 plugin.json。");
         var p=Json.Deserialize<Plugin>(Encoding.UTF8.GetString(meta));
-        if(p==null || p.schema!=3 || p.host!="stylos-2.6.0-x86")throw new InvalidDataException("请选择包含实现的 DevKit v2 插件包（清单 schema 3）。");
+        if(p==null || (p.schema!=3 && p.schema!=4) || (p.host!="stylos-2.6.0-x86" && p.host!="stylos-2.5.8-x86"))throw new InvalidDataException("请选择本管理器支持的 DevKit 插件包（清单 schema 3 或 4）。");
         if(!Id(p.id) || String.IsNullOrWhiteSpace(p.name) || p.name.Length>120 || p.name.Any(Char.IsControl) ||
            String.IsNullOrEmpty(p.version) || !Regex.IsMatch(p.version,@"\A\d+\.\d+\.\d+\z") ||
            (p.settings!=null && (p.settings.Length>120 || p.settings.Any(Char.IsControl))) ||
            (p.exclusive!=null && !Id(p.exclusive)))throw new InvalidDataException("插件标识、名称或版本无效。");
+        if(p.requires!=null && p.schema<4)throw new InvalidDataException("前置插件声明需要 schema 4，以避免旧管理器忽略依赖。");
+        if(p.compatibleHosts!=null && (p.schema<4 || p.compatibleHosts.Any(h=>h!="stylos-2.5.8-x86" && h!="stylos-2.6.0-x86")))
+            throw new InvalidDataException("兼容宿主声明无效。");
+        Dependencies.CheckManifest(p);
         if(p.module!=null){
             byte[] dll;
             if(!members.TryGetValue(p.module,out dll) || !Leaf(p.module) || !p.module.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))
@@ -152,7 +157,8 @@ internal static class Packages {
                 s.modifiers<0 || s.modifiers>7)throw new InvalidDataException("快捷键声明无效。");
         if(!p.files.All(n=>Leaf(n) && members.ContainsKey("files/"+n)) || !p.conflicts.All(Id))
             throw new InvalidDataException("插件文件或冲突声明无效。");
-        if(p.module==null && p.files.Length==0 && !members.ContainsKey("layout.json"))
+        if(p.managerFeature!=null && p.managerFeature!="shortcut-backup")throw new InvalidDataException("未知的管理器功能。");
+        if(p.managerFeature==null && p.module==null && p.files.Length==0 && !members.ContainsKey("layout.json"))
             throw new InvalidDataException("空插件包没有模块、文件或插入位置。");
         p.hash=Hash(bytes);p.archive=bytes;p.members=members;return p;
     }

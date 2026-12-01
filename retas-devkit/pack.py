@@ -1,4 +1,4 @@
-"""Pack a schema-3 plugin directory. No manager checkout, registry or host image required."""
+"""Pack a schema-3 or schema-4 plugin directory. No manager checkout, registry or host image required."""
 import argparse
 import io
 import json
@@ -18,8 +18,8 @@ def archive(members):
 def pack(source, dest):
     source, dest = source.resolve(), dest.resolve()
     manifest = json.loads((source / "plugin.json").read_bytes())
-    if manifest.get("schema") != 3 or not re.fullmatch("[a-z][a-z0-9-]{0,63}", manifest["id"]):
-        raise ValueError("Expected schema 3 and a valid plugin id")
+    if manifest.get("schema") not in (3, 4) or not re.fullmatch("[a-z][a-z0-9-]{0,63}", manifest["id"]):
+        raise ValueError("Expected schema 3 or 4 and a valid plugin id")
     if source in dest.parents:
         raise ValueError("Write the archive outside the input directory")
     members = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}

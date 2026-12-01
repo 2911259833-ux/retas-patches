@@ -7,7 +7,7 @@ using Retas.DevKit;
 
 internal sealed class DeltaImage {public string image,delta;}
 internal sealed class Claim {public int rva,size;}
-internal sealed class FixedEdit {public int rva;public string expected, data;}
+internal sealed class FixedEdit {public int? rva; public int offset; public string name,section,signature,mask,expected,data;}
 internal sealed class Section {public string name,data;public int virtualSize;public uint flags;}
 internal sealed class Relocation {public string region,target,relativeTarget;public int address,addend;}
 internal sealed class Variant {public DeltaImage[] images;}
@@ -116,8 +116,11 @@ internal static class Images {
             foreach(var name in l.ownedSections??new string[0])map.ClaimSection(p.id,name);
             foreach(var e in l.edits??new FixedEdit[0]){
                 byte[] data=p.members[e.data],expected=p.members[e.expected];
-                map.Reserve(p.id,e.rva,data.Length);
-                var slot=map.Resolve(p.id,"host",e.rva,data.Length);
+                if(e.rva.HasValue==(e.signature!=null) || (e.mask!=null && e.signature==null))throw new InvalidDataException("请选择 RVA 或唯一节特征。");
+                int address=e.rva??map.Locate(e.section,p.members[e.signature],e.offset,e.mask==null?null:p.members[e.mask]);
+                map.Reserve(p.id,address,data.Length);
+                var slot=map.Resolve(p.id,"host",address,data.Length);
+                if(e.name!=null)map.NameHostRange(p.id,address,e.name);
                 if(expected.Length!=data.Length || !expected.SequenceEqual(main.Skip(slot.fileOffset).Take(data.Length)))
                     throw new InvalidDataException(p.id+" 的插入位置前置字节不匹配。");
                 writes.Add(new KeyValuePair<PatchRegion,byte[]>(slot,data));

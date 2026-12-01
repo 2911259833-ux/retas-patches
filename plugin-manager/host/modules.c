@@ -5,6 +5,7 @@
 #include "modules.h"
 
 LoadedPlugin *modules;
+BOOL shortcutBackupEnabled;
 typedef struct Service {
     struct Service *next;
     char name[128];
@@ -29,6 +30,9 @@ void LoadModules(void) {
     static BOOL started;
     if(started)return;
     started=TRUE;
+    extern RetasShortcutsV2 shortcut_api_v2;
+    provide(RETAS_SHORTCUT_SERVICE, &shortcut_api_v2.registration);
+    provide(RETAS_SHORTCUT_SERVICE_V2, &shortcut_api_v2);
     WCHAR root[MAX_PATH],ini[MAX_PATH];
     DWORD n=GetModuleFileNameW(NULL,root,MAX_PATH);
     if(!n || n>=MAX_PATH)return;
@@ -37,6 +41,8 @@ void LoadModules(void) {
     leaf[1]=0;
     if(wcslen(root)+40>=MAX_PATH)return;
     wcscpy(ini,root);wcscat(ini,L".stylos-plugins\\modules.ini");
+    shortcutBackupEnabled =
+        GetPrivateProfileIntW(L"Features", L"ShortcutBackup", 0, ini) != 0;
     UINT count=GetPrivateProfileIntW(L"Modules",L"Count",0,ini);
     LoadedPlugin **tail=&modules;
     for(UINT i=0;i<count;i++){
@@ -46,6 +52,32 @@ void LoadModules(void) {
         if(wcsspn(id,L"abcdefghijklmnopqrstuvwxyz0123456789-")!=wcslen(id) ||
            wcslen(root)+wcslen(id)+wcslen(L".stylos-plugins\\active\\\\module.dll")>=MAX_PATH)continue;
         wsprintfW(path,L"%s.stylos-plugins\\active\\%s\\module.dll",root,id);
+        WCHAR required[32768];
+        DWORD length = GetPrivateProfileStringW(
+            section, L"Requires", L"", required, ARRAYSIZE(required), ini);
+        if (length == ARRAYSIZE(required) - 1)
+          continue;
+        BOOL ready = TRUE;
+        for (WCHAR* start = required; *start;) {
+          WCHAR* end = wcschr(start, L',');
+          if (end)
+            *end = 0;
+          LoadedPlugin* dep = modules;
+          while (dep && wcscmp(dep->id, start))
+            dep = dep->next;
+          if (!dep) {
+            ready = FALSE;
+            break;
+          }
+          if (!end)
+            break;
+          start = end + 1;
+        }
+        if (!ready) {
+          OutputDebugStringW(L"RETAS: prerequisite unavailable: ");
+          OutputDebugStringW(id);
+          continue;
+        }
         LoadedPlugin *p=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*p));
         if(!p)break;
         wcscpy(p->id,id);
@@ -56,12 +88,16 @@ void LoadModules(void) {
         p->library=LoadLibraryExW(path,NULL,LOAD_WITH_ALTERED_SEARCH_PATH);
         RetasInit init=p->library?(RetasInit)GetProcAddress(p->library,"RetasPluginInit"):NULL;
         p->callbacks.size=sizeof(p->callbacks);p->callbacks.abi=RETAS_PLUGIN_ABI;
+        extern UINT ShortcutCount(void);
+        extern void DiscardShortcuts(UINT prior);
+        UINT shortcutCount = ShortcutCount();
         Service *prior=services;
         if(init && init(&api,&p->callbacks) && p->callbacks.abi==RETAS_PLUGIN_ABI &&
            p->callbacks.size==sizeof(p->callbacks)){
             *tail=p;tail=&p->next;
         }else{
             OutputDebugStringW(L"RETAS: plugin initialization failed: ");OutputDebugStringW(path);
+            DiscardShortcuts(shortcutCount);
             while(services!=prior){Service *s=services;services=s->next;HeapFree(GetProcessHeap(),0,s);}
             if(p->library)FreeLibrary(p->library);
             HeapFree(GetProcessHeap(),0,p);

@@ -87,8 +87,9 @@ internal sealed partial class Engine {
                 return "管理器已更新到 "+update.version+"。可重新打开管理器。";
             }
             var state=Current();
+            var verified=new Dictionary<string,string>(state.managed,StringComparer.OrdinalIgnoreCase);
             foreach(var kv in state.managed){
-                if(Digest(Resolve(kv.Key))!=kv.Value)throw new IOException("受管文件已改变："+kv.Key);
+                if(kv.Key==ExeName)verified[ExeName]=VerifyHost(state,new State());else VerifyFile(state,kv.Key,kv.Value);
                 desired[kv.Key]=null;
             }
             byte[] backup=MakeBackup(null);
@@ -98,7 +99,7 @@ internal sealed partial class Engine {
             if(state.managerShortcut!=0 && File.Exists(profile))
                 desired["@profile"]=ShortcutBinding.RemoveManager(Bytes(profile),(char)state.managerShortcut);
             desired[StateName]=null;desired[".stylos-plugins/manager.sha256"]=null;desired[ManagerName]=null;
-            CommitFiles(desired);
+            CommitFiles(desired,verified);
             return "已卸载管理器和受管插件。插件备份："+archive;
         }
     }

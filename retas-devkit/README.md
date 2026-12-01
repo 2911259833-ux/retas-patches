@@ -1,4 +1,4 @@
-# RETAS DevKit 0.2
+# RETAS DevKit 0.3
 
 使用本 SDK 可以独立开发 Stylos 2.6.0 x86 插件。交付物是一个 ZIP，最终用户在 **Stylos 插件管理器 → 从安装包安装…** 选择它并应用。管理器启动时列出本机实际安装的包，安装新 ID 和替换同 ID 的包都使用这个入口。
 
@@ -64,3 +64,57 @@ DLL 通过未修饰导出名 `RetasPluginInit` 提供 x86 stdcall 入口。宿�
 管理器 0.2.2 支持 x86 的四字节相对位移。把重定位中的 `target` 换成 `relativeTarget`，管理器将写入从该字段末端到目标地址的有符号位移。源字段和目标字节都须属于同一插件。
 
 需要维护旧版链接镜像的包还可提供 `variants`。它按当前主镜像的 SHA-256 选择差分，`images` 中的 `Stylos.exe` 基于当前主镜像，工作进程基于原始主程序。插件用 `claims`、`workerClaims`、`ownedSections` 标出其占用。管理器校验差分输入和输出摘要。安装记录与实际分配写入安装目录的 `.stylos-plugins`，卸载一个插件时从基线重建剩余组合。
+
+## 0.3 的宿主识别与兼容范围
+
+使用随 SDK 分发的工具为任意安装目录生成清单，再用另一套安装对照。清单记录所有 EXE、DLL 的整文件 SHA-256、64 KiB 分块摘要和 PE 节内容摘要。比较结果列出新增和移除的文件、变化的文件偏移以及移动后内容仍相同的节。
+
+~~~~sh
+python image_catalog.py index "D:/参考/Stylos" reference.json
+python image_catalog.py compare reference.json "D:/待比较/Stylos"
+~~~~
+
+对于新插件的固定修改，`layout.json` 的 `edits` 可以指定节、特征文件和相对偏移。`signature` 和 `expected` 都引用包内二进制成员。可选的 `mask` 引用等长的掩码成员，零位忽略、置一位参与匹配，至少四个字节需完全匹配。特征至少四字节，必须在指定节中恰好出现一次，最终位置仍须通过原字节、尺寸和所有权检查。提供 `name` 后，重定位可以使用该名称及区域内偏移。
+
+~~~~json
+{"edits":[{"name":"button","section":".text","signature":"button-context.bin","offset":12,"expected":"old.bin","data":"new.bin"}]}
+~~~~
+
+2.5.8 x86 的已验证基线以 `73906da16050ced7` 开头。该宿主可通过独立管理器部署文件型或声明式镜像插件，并支持启停、恢复、卸载。插件清单用 `host: "stylos-2.5.8-x86"` 指定目标，跨版本包可在 schema 4 的 `compatibleHosts` 中列出已验证的其他目标。2.6.0 的桥接 DLL 和回调地址仅在 2.6.0 启用。
+
+## 前置插件
+
+使用 schema 4。每个 `requires` 条目都是必需项，同一条目的多个区间取并集。省略 `ranges` 接受任意版本。默认包含下界、不包含上界，省略端点表示无界。下面的插件接受大于 0.3.0 且小于 0.4.0 的版本、所有 0.6.x，以及 1.0.2 及以后版本。
+
+~~~~json
+{"requires":[{"id":"palette-tools","ranges":[
+  {"minimum":"0.3.0","includeMinimum":false,"maximum":"0.4.0"},
+  {"minimum":"0.6","maximum":"0.7"},
+  {"minimum":"1.0.2"}
+]}]}
+~~~~
+
+管理器检查整批操作的最终启用集合。前置缺失、未启用、版本不匹配或循环都会在写入前报错。要停用前置，可以在同一批次停用依赖方。更新插件包即可修改区间。桥接器先初始化前置模块，前置模块加载失败时跳过依赖方。
+
+## 注册快捷键
+
+通过 `host->service(RETAS_SHORTCUT_SERVICE)` 获取 `RetasShortcuts`。原生菜单命令使用 `link(command, profileName)` 连接原生序列化名称和命令 ID，在原有 HMENU 中插入该命令后，Stylos 的「菜单」页会显示它。已有原生命令沿用自身的命令 ID，默认候选仍可由清单的 `shortcuts` 提供。
+
+长按工具使用 `tool(&definition)` 向「工具」页注册行，提供读取、验证及保存绑定的回调，按下和松开仍由工具处理。普通按钮可以用 `control(&definition, invoke)` 一次注册设置行和画布按键回调。控件不可用时 `invoke` 返回 FALSE，消息继续传递。命令 ID 必须唯一，标签与回调在模块加载期间有效。Ctrl、Shift、Alt 分别占第 8、9、10 位，低字节为 Windows 虚拟键。参考 `plugin.h` 和悬停选色的实现。
+
+### 检查分配冲突（管理器 0.3.1 起）
+
+从 UI 线程用 `host->service(RETAS_SHORTCUT_SERVICE_V2)` 获取 `const RetasShortcutsV2 *`。旧宿主会返回 NULL。原有 v1 表保持兼容。v2 的 `registration.link/tool/control` 提供相同的注册入口，注册控件与修改它的绑定可以分开进行。
+
+- `query(scope, editingCommand, chord, &owner)` 检查原生命令、原生工具、其他插件工具和控件。传入正在编辑的命令或工具 ID 可排除自身，传 0 检查全部占用。返回 `RETAS_KEY_OCCUPIED` 时，`owner.kind`、`owner.id` 和 `owner.label` 给出占用方。空键表示清除。仅修饰键的长按工具也参与检查。
+- `RETAS_KEYS_LIVE` 读取已生效的绑定，适合插件偏好页。`RETAS_KEYS_DRAFT` 读取原生快捷键窗口当前的未提交更改。没有打开该窗口时查询草稿会返回 `RETAS_KEY_UNAVAILABLE`。
+- 对已通过 `tool` 或 `control` 注册的命令，用 `assign(scope, command, chord, &owner)` 执行带冲突检测的分配。草稿模式随原生窗口确定或取消，实时模式调用注册时提供的保存回调。分配失败可区分冲突、无效键、服务不可用和保存失败。原生快捷键窗口打开期间，实时写入返回不可用，避免覆盖正在编辑的草稿。
+
+~~~~c
+const RetasShortcutsV2 *keys = host->service(RETAS_SHORTCUT_SERVICE_V2);
+if (keys) {
+    RetasKeyOwner owner;
+    if (keys->query(RETAS_KEYS_LIVE, command, chord, &owner) == RETAS_KEY_OCCUPIED)
+        SetWindowTextW(conflictLabel, owner.label);
+}
+~~~~

@@ -31,8 +31,8 @@ internal sealed partial class Engine {
             throw new IOException("请选择状态目录之外的 ZIP 文件。");
         using(var guard=Lock()){if(File.Exists(Journal))throw new IOException("请先恢复事务。");Atomic(full,MakeBackup(id));}
     }
-    public void RestoreBackup(string path){
-        var s=Read();
+    public void RestoreBackup(string path,Func<bool> confirmExtended=null){
+        var s=Read();var prior=s.Duplicate();
         using(var file=File.OpenRead(path))using(var zip=new ZipArchive(file,ZipArchiveMode.Read)){
             var manifest=Json.Deserialize<BackupSet>(Encoding.UTF8.GetString(ZipMember(zip,"backup.json",1024*1024)));
             if(manifest.format!="retas.packages/2" || manifest.plugins==null ||
@@ -47,6 +47,10 @@ internal sealed partial class Engine {
                 if(manifest.scope=="plugin" && row.enabled){s.plugins[p.id]=p;Edit(s,p,"enable");}
                 else {s.plugins[p.id]=p;if(row.enabled)s.enabled.Add(p.id);else s.enabled.Remove(p.id);}
             }
+        }
+        if(WarnExtended(s,prior)){
+            if(confirmExtended!=null && !confirmExtended())throw new OperationCanceledException("已取消恢复。");
+            if(confirmExtended==null)Console.Error.WriteLine(ExtendedWarning);
         }
         Apply(s);
     }

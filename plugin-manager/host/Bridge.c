@@ -43,14 +43,18 @@ static void menu(HWND window){
        !InsertMenuW(parent,i+1,MF_BYPOSITION|MF_STRING,Manager,L"插件管理器…"))return;
     currentMenu=main;
 }
+void AttachShortcutTools(HWND dialog);
+BOOL DispatchShortcutControl(HWND frame, const MSG* message);
 static void launch(HWND w){
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={0};
     if(CreateProcessW(path,NULL,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
     else MessageBoxW(w,L"请重新安装 Stylos 插件管理器。",L"插件管理器",MB_ICONERROR);
 }
 static LRESULT CALLBACK frame_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
-    if(msg==WM_ENTERIDLE && wp==MSGF_DIALOGBOX)
-        label_native_plugin_path((HWND)lp);
+  if (msg == WM_ENTERIDLE && wp == MSGF_DIALOGBOX) {
+    label_native_plugin_path((HWND)lp);
+    AttachShortcutTools((HWND)lp);
+  }
     LRESULT api;
     if(RetasDispatch(w,msg,wp,lp,TRUE,&api))return api;
     if(msg==WM_COMMAND && !lp && LOWORD(wp)==Manager){launch(w);return 0;}
@@ -108,7 +112,12 @@ static void load_binding(void){
         }
     }
     if(b)HeapFree(GetProcessHeap(),0,b);CloseHandle(f);if(!key.key)return;
-    for(int i=0;i<count;i++)if(rows[i]->key==key.key && rows[i]->mod==key.mod)return;
+    extern RetasShortcutsV2 shortcut_api_v2;
+    WORD vk = ((WORD(__cdecl*)(UINT))(base + 0x18370))(key.key);
+    if (!vk || shortcut_api_v2.query(RETAS_KEYS_LIVE, Manager,
+                                     vk | ((DWORD)key.mod << 8),
+                                     NULL) != RETAS_KEY_FREE)
+      return;
     Binding *record=((void *(__cdecl *)(size_t))(base+0x35ab0a))(sizeof(Binding));if(!record)return;
     *record=key;
     typedef void (__attribute__((thiscall)) *Resize)(void *,int);
@@ -118,9 +127,9 @@ static void load_binding(void){
 }static void register_command(void){
     BYTE *base=(BYTE *)host;
     if(registered || *(BYTE **)(base+0x70836c)!=base+0x5d0c44)return;
-    typedef void (__attribute__((thiscall)) *Link)(void*,int,const char*);
-    ((Link)(base+0xde60))(base+0x70836c,Manager,"EDIT_PLUGIN_MANAGER");
-    registered=TRUE;
+    extern RetasShortcutsV2 shortcut_api_v2;
+    registered =
+        shortcut_api_v2.registration.link(Manager, "EDIT_PLUGIN_MANAGER");
 }
 BOOL WINAPI PluginManagerMessage(MSG *message,HWND w,UINT lo,UINT hi){
     if(!host){
@@ -141,6 +150,8 @@ BOOL WINAPI PluginManagerMessage(MSG *message,HWND w,UINT lo,UINT hi){
            SetWindowSubclass(candidate,frame_proc,Manager,0)){frame=candidate;menu(frame);}
     }
     for(LoadedPlugin *p=modules;p;p=p->next)if(p->callbacks.message)p->callbacks.message(message);
+    if (DispatchShortcutControl(frame, message))
+      message->message = WM_NULL;
     if(manager_key(message)){PostMessageW(frame,WM_COMMAND,Manager,0);message->message=WM_NULL;}
     return result;
 }

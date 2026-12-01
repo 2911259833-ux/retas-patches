@@ -16,11 +16,17 @@ internal sealed class State {
     public Installed[] plugins=new Installed[0];
     public Dictionary<string,string> managed=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     public int managerShortcut;
+    public bool? shortcutDefaultsApplied;
+    public bool? largeAddress;
+    public bool hostChecksum;
+    public uint? recordedChecksum;
+    public Dictionary<string,string[]> executableBlocks;
 }
 internal sealed class Change {public string key,prior,next;}
 internal sealed partial class Engine {
-    internal const string Version="0.2.2";
+    internal const string Version="0.3.1";
     const string BridgeName="StylosCanvasFilter.dll", ExeName="Stylos.exe";
+    internal const string Legacy258="73906da16050ced70d7bbc38ce7dcbc7b92cd193888c57ddff34b6162b517b5e";
     const string StateName=".stylos-plugins/installed-v2.json";
     internal readonly string Dir,Store;
     readonly string profile;
@@ -42,6 +48,7 @@ internal sealed partial class Engine {
     static string PackageKey(string hash){if(!DigestName(hash))throw new InvalidDataException("包摘要无效。");return ".stylos-plugins/packages/"+hash+".zip";}
     string Resolve(string key){
         if(key=="@profile")return profile;
+        if(key==RotateValue || key==PickerValue)return key;
         string full=Dir;
         foreach(string part in key.Split('/')){
             if(part!=".stylos-plugins" && !Packages.Leaf(part))throw new InvalidDataException("无效路径："+key);
@@ -51,9 +58,13 @@ internal sealed partial class Engine {
         }
         return full;
     }
-    static byte[] Bytes(string file){return File.Exists(file)?File.ReadAllBytes(file):null;}
+    static byte[] Bytes(string file){
+        if(file==RotateValue || file==PickerValue)return ShortcutRegistry(file);
+        return File.Exists(file)?File.ReadAllBytes(file):null;
+    }
     static string Digest(string file){return Hash(Bytes(file));}
     static void Atomic(string file,byte[] value){
+        if(file==RotateValue || file==PickerValue){SetShortcutRegistry(file,value);return;}
         if(value==null){if(File.Exists(file))File.Delete(file);return;}
         string parent=Path.GetDirectoryName(file);Directory.CreateDirectory(parent);
         string tmp=Path.Combine(parent,Guid.NewGuid().ToString("N")+".tmp");
@@ -68,7 +79,7 @@ internal sealed partial class Engine {
     static extern bool QueryFullProcessImageName(IntPtr handle,uint flags,StringBuilder path,ref int length);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
-    public bool Running(){
+    public bool Running(bool sharedProfile=false){
         foreach(var p in Process.GetProcesses())using(p){
             try{
                 if(!p.ProcessName.StartsWith("Stylos",StringComparison.OrdinalIgnoreCase) ||
@@ -78,8 +89,8 @@ internal sealed partial class Engine {
                 if(handle==IntPtr.Zero)continue;
                 try{
                     int length=32768;var path=new StringBuilder(length);
-                    if(QueryFullProcessImageName(handle,0,path,ref length) &&
-                       String.Equals(Path.GetDirectoryName(path.ToString()),Dir,StringComparison.OrdinalIgnoreCase))return true;
+                    if(QueryFullProcessImageName(handle,0,path,ref length) && (sharedProfile ||
+                       String.Equals(Path.GetDirectoryName(path.ToString()),Dir,StringComparison.OrdinalIgnoreCase)))return true;
                 }finally{CloseHandle(handle);}
             }
             catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
@@ -105,7 +116,7 @@ internal sealed partial class Engine {
     internal void Recover(){if(File.Exists(Journal))using(var guard=Lock()){
         if(Running())throw new IOException("请退出 Stylos 后恢复未完成的事务。");Restore();}}
     static byte[] Encode(object x){return Encoding.UTF8.GetBytes(Json.Serialize(x));}
-    void CommitFiles(Dictionary<string,byte[]> desired){
+    void CommitFiles(Dictionary<string,byte[]> desired,Dictionary<string,string> verified=null){
         var changes=new List<Change>();
         foreach(var kv in desired){
             if(kv.Value==null)continue;
@@ -121,7 +132,10 @@ internal sealed partial class Engine {
         }
         foreach(var kv in desired){
             string file=Resolve(kv.Key);byte[] old=Bytes(file);
-            string prior=Hash(old),next=Hash(kv.Value);if(prior==next)continue;
+            string prior=Hash(old),next=Hash(kv.Value),expected;
+            if(verified!=null && verified.TryGetValue(kv.Key,out expected) && prior!=expected)
+                throw new IOException("准备事务期间文件已变化："+kv.Key);
+            if(prior==next)continue;
             if(old!=null){
                 string bak=Saved(prior);if(!File.Exists(bak))Atomic(bak,old);
                 if(Digest(bak)!=prior)throw new IOException("备份损坏："+bak);
@@ -148,7 +162,7 @@ internal sealed partial class Engine {
         }
         if(File.Exists(Resolve(".stylos-plugins/state.json")))throw new IOException("检测到旧版安装。请从解压目录打开新版管理器选择该宿主，或使用 --migrate 并提供对应的完整插件包。");
         string basis=Digest(Resolve(ExeName));
-        if(!assembly.GetManifestResourceNames().Contains("bootstrap."+basis))throw new IOException("不支持此 Stylos 基线。");
+        if(basis!=Legacy258 && !assembly.GetManifestResourceNames().Contains("bootstrap."+basis))throw new IOException("不支持此 Stylos 基线。");
         return new State{basis=basis};
     }
     public Selection Read(){
@@ -162,6 +176,11 @@ internal sealed partial class Engine {
     }
     static bool Conflict(Plugin a,Plugin b){return a.id!=b.id &&
         (a.conflicts.Contains(b.id)||b.conflicts.Contains(a.id)||(a.exclusive!=null && a.exclusive==b.exclusive));}
+    internal const string ExtendedWarning="扩展单键可能与现有工具或命令冲突。强烈建议先安装并启用「快捷键备份」，创建备份后再重新分配按键。";
+    internal static bool WarnExtended(Selection next,Selection prior){
+        return next.enabled.Contains("extended-shortcuts") && (!prior.enabled.Contains("extended-shortcuts") ||
+            next.plugins["extended-shortcuts"].hash!=prior.plugins["extended-shortcuts"].hash);
+    }
     public void Edit(Selection s,Plugin p,string op){
         if(op=="uninstall"){s.plugins.Remove(p.id);s.enabled.Remove(p.id);return;}
         if(op=="disable"){s.enabled.Remove(p.id);return;}
@@ -182,39 +201,99 @@ internal sealed partial class Engine {
     }
     byte[] Original(State state){string file=Resolve(ExeName);if(Digest(file)!=state.basis)file=Saved(state.basis);
         byte[] bytes=File.ReadAllBytes(file);if(Hash(bytes)!=state.basis)throw new IOException("宿主基线校验失败。");return bytes;}
+    void VerifyFile(State state,string name,string expected){
+        byte[] data=Bytes(Resolve(name));VerifyBytes(state,name,expected,data,Hash(data));
+    }
+    static void VerifyBytes(State state,string name,string expected,byte[] data,string actual){
+        if(actual==expected)return;
+        string detail="";string[] prior;
+        if(data!=null && state.executableBlocks!=null && state.executableBlocks.TryGetValue(name,out prior)){
+            var blocks=ImageIdentity.BlockHashes(data);
+            var changed=Enumerable.Range(0,Math.Max(prior.Length,blocks.Length))
+                .Where(i=>i>=prior.Length || i>=blocks.Length || prior[i]!=blocks[i]);
+            detail="；差异块起始偏移："+String.Join(", ",changed.Take(16).Select(i=>"0x"+((long)i*ImageIdentity.BlockSize).ToString("X")));
+        }
+        throw new IOException("已管理文件发生外部修改："+name+"；预期 SHA-256 "+expected+"；实际 "+actual+detail);
+    }
+    string VerifyHost(State old,State next){
+        next.largeAddress=old.largeAddress;next.hostChecksum=old.hostChecksum;
+        string expected;
+        if(!old.managed.TryGetValue(ExeName,out expected))expected=old.basis;
+        byte[] disk=Bytes(Resolve(ExeName));
+        string actual=Hash(disk);
+        if(actual==expected)return actual;
+        bool large,sum;
+        if(!ImageIdentity.RecognizeAddressMode(disk,expected,Hash,out large,out sum,old.recordedChecksum)){
+            VerifyBytes(old,ExeName,expected,disk,actual);
+        }
+        next.largeAddress=large;next.hostChecksum=sum;return actual;
+    }
+    internal string Verify(){
+        using(var guard=Lock()){
+            var state=Current();
+            var checkedState=new State();
+            VerifyHost(state,checkedState);
+            foreach(var file in state.managed)if(file.Key!=ExeName)VerifyFile(state,file.Key,file.Value);
+            var hostHash=Digest(Resolve(ExeName));string expected;
+            bool different=state.managed.TryGetValue(ExeName,out expected) && expected!=hostHash;
+            return "基线 "+state.basis+Environment.NewLine+"Stylos.exe "+hostHash+Environment.NewLine+
+                (different?"完整对照通过，仅 LAA / PE 校验和不同；应用时将保留。":"受管文件校验通过。");
+        }
+    }
     void ApplyLocked(Selection s,State old,bool setup){
         if(s.revision!=Digest(Resolve(StateName)))throw new IOException("安装状态已改变，请刷新。");
-        var active=s.enabled.Select(id=>s.plugins[id]).OrderBy(p=>p.order).ThenBy(p=>p.id,StringComparer.Ordinal).ToList();
+        var active=Dependencies.Ordered(s);
         if(active.Any(p=>active.Any(q=>Conflict(p,q))))throw new InvalidDataException("插件启用冲突。");
         var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         var workers=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
-        byte[] basis=Original(old),boot=Images.Delta(basis,Resource("bootstrap."+old.basis));
+        bool native=old.basis!=Legacy258;
+        string target=native?"stylos-2.6.0-x86":"stylos-2.5.8-x86";
+        foreach(var p in s.plugins.Values)if((p.host!=target && !(p.compatibleHosts??new string[0]).Contains(target)) || (!native && (p.module!=null || p.shortcuts!=null)))
+            throw new InvalidDataException(p.name+" 与此宿主不兼容："+target);
+        byte[] basis=Original(old),boot=native?Images.Delta(basis,Resource("bootstrap."+old.basis)):basis;
+        if(!File.Exists(Saved(old.basis)))Atomic(Saved(old.basis),basis);
         var allocations=new Dictionary<string,PatchRegion[]>(StringComparer.OrdinalIgnoreCase);
-        var adapter=Json.Deserialize<Layout>(Encoding.UTF8.GetString(Resource("adapter")));
+        var adapter=native?Json.Deserialize<Layout>(Encoding.UTF8.GetString(Resource("adapter"))):new Layout{claims=new Claim[0],ownedSections=new string[0]};
         files[ExeName]=Images.Compose(basis,boot,adapter,active,workers,allocations);
         foreach(var kv in workers)RootFile(files,kv.Key,kv.Value);
-        files[BridgeName]=Resource("bridge");
+        if(native)files[BridgeName]=Resource("bridge");
         var ini=new StringBuilder();var modules=active.Where(p=>p.module!=null).ToList();
+        ini.AppendLine("[Features]").AppendLine("ShortcutBackup="+(active.Any(p=>p.managerFeature=="shortcut-backup")?"1":"0"));
         ini.AppendLine("[Modules]").AppendLine("Count="+modules.Count);
+        var prerequisites=new Dictionary<string,HashSet<string>>();
+        foreach(var p in active){
+            var needed=new HashSet<string>();
+            foreach(var dep in p.requires??new Dependency[0]){
+                needed.UnionWith(prerequisites[dep.id]);
+                if(s.plugins[dep.id].module!=null)needed.Add(dep.id);
+            }
+            prerequisites.Add(p.id,needed);
+        }
         for(int i=0;i<modules.Count;i++){
             var p=modules[i];string path=ModulePath(p);
             if(Resolve(path).Length>=260)throw new PathTooLongException("Stylos 模块路径过长："+p.id);
             files.Add(path,p.members[p.module]);
             ini.AppendLine("[Module"+i+"]").AppendLine("Id="+p.id).AppendLine("Title="+(p.settings??p.name))
-                .AppendLine("Page="+p.legacyPage);
+                .AppendLine("Page="+p.legacyPage).AppendLine("Requires="+String.Join(",",prerequisites[p.id].OrderBy(id=>id,StringComparer.Ordinal)));
         }
         foreach(var p in active){
             foreach(var n in p.files)RootFile(files,n,p.members["files/"+n]);
             foreach(var n in p.assets)files.Add(".stylos-plugins/active/"+p.id+"/"+n,p.members["payload/"+n]);
         }
         files[".stylos-plugins/modules.ini"]=Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(ini.ToString())).ToArray();
-        files[".stylos-plugins/layout.json"]=Encode(new {host=Hash(files[ExeName]),images=allocations});
         foreach(var p in s.plugins.Values)files.Add(PackageKey(p.hash),p.archive);
         var next=new State{basis=old.basis,managerShortcut=old.managerShortcut,
             plugins=s.plugins.Values.OrderBy(p=>p.id,StringComparer.Ordinal).Select(p=>new Installed{id=p.id,hash=p.hash,enabled=s.enabled.Contains(p.id)}).ToArray()};
+        var verified=new Dictionary<string,string>(old.managed,StringComparer.OrdinalIgnoreCase);
+        verified[ExeName]=VerifyHost(old,next);
+        if(next.largeAddress.HasValue)ImageIdentity.SetAddressMode(files[ExeName],next.largeAddress.Value,next.hostChecksum);
+        next.recordedChecksum=ImageIdentity.StoredChecksum(files[ExeName]);
+        files[".stylos-plugins/layout.json"]=Encode(new {host=Hash(files[ExeName]),images=allocations});
+        next.executableBlocks=files.Where(k=>k.Key.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || k.Key.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(k=>k.Key,k=>ImageIdentity.BlockHashes(k.Value));
         foreach(var kv in files)next.managed.Add(kv.Key,Hash(kv.Value));
         foreach(var kv in old.managed){
-            if(Digest(Resolve(kv.Key))!=kv.Value)throw new IOException("已管理文件发生外部修改："+kv.Key);
+            if(kv.Key!=ExeName)VerifyFile(old,kv.Key,kv.Value);
             if(!files.ContainsKey(kv.Key))files.Add(kv.Key,null);
         }
         foreach(var kv in next.managed){
@@ -226,14 +305,29 @@ internal sealed partial class Engine {
             if(File.Exists(Resolve(ManagerName)) && Digest(Resolve(ManagerName))!=Hash(me))OwnedManager();
             files[ManagerName]=me;files[".stylos-plugins/manager.sha256"]=Encoding.ASCII.GetBytes(Hash(me));
         }
-        if(File.Exists(profile)){
-            char key;byte[] prior=Bytes(profile),bound=ShortcutBinding.Bind(prior,out key,"EDIT_PLUGIN_MANAGER",3,"PJM");
-            if(!Object.ReferenceEquals(prior,bound))next.managerShortcut=key;
-            foreach(var p in active)foreach(var b in p.shortcuts??new Shortcut[0])
-                bound=ShortcutBinding.Bind(bound,out key,b.command,b.modifiers,b.candidates);
-            files["@profile"]=bound;
-        }
-        files[StateName]=Encode(next);CommitFiles(files);s.revision=Digest(Resolve(StateName));
+        next.shortcutDefaultsApplied=old.shortcutDefaultsApplied;
+        if(native && File.Exists(profile)){
+            char key;byte[] prior=Bytes(profile),bound=prior;
+            bool firstProfile=old.shortcutDefaultsApplied==false || !File.Exists(Resolve(StateName)) ||
+                (old.shortcutDefaultsApplied==null && old.managerShortcut==0);
+            if(firstProfile){
+                bound=ShortcutBinding.Bind(bound,out key,"EDIT_PLUGIN_MANAGER",3,"PJM");
+                if(!Object.ReferenceEquals(prior,bound))next.managerShortcut=key;
+            }
+            foreach(var p in active){
+                if(p.shortcuts==null || p.shortcuts.Length==0)continue;
+                var previous=firstProfile?null:old.plugins.FirstOrDefault(row=>row.id==p.id && row.enabled);
+                if(previous!=null && previous.hash==p.hash)continue;
+                // A missing RAC row can mean the user cleared it in Stylos.
+                var previousBindings=previous==null?null:Packages.Open(File.ReadAllBytes(Resolve(PackageKey(previous.hash)))).shortcuts;
+                foreach(var b in p.shortcuts){
+                    if(previousBindings!=null && previousBindings.Any(existing=>existing.command==b.command))continue;
+                    bound=ShortcutBinding.Bind(bound,out key,b.command,b.modifiers,b.candidates);
+                }
+            }
+            next.shortcutDefaultsApplied=true;verified["@profile"]=Hash(prior);files["@profile"]=bound;
+        }else if(native)next.shortcutDefaultsApplied=false;
+        files[StateName]=Encode(next);CommitFiles(files,verified);s.revision=Digest(Resolve(StateName));
     }
     public void Apply(Selection s,bool setup=false){
         using(var guard=Lock()){
