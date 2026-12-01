@@ -73,7 +73,8 @@ static unsigned __stdcall monitor(void* ignored){
             }else changed=TRUE;
             stamps[i]=attr.ftLastWriteTime;
         }
-        if(gen!=seen){
+        BOOL opened=gen!=seen;
+        if(opened){
             AcquireSRWLockShared(&sceneLock);wcscpy(path,scene);ReleaseSRWLockShared(&sceneLock);
             seen=gen;wcscpy(folder,path);wchar_t* slash=wcsrchr(folder,L'\\');if(slash)*slash=0;
             close_watch(&watch);
@@ -94,7 +95,9 @@ static unsigned __stdcall monitor(void* ignored){
                 if(code&&retry<2){if(!changed)++retry;pending=TRUE;since=now;}
             }
         }
-        if(!child&&pending&&(!lastForegroundTick||GetTickCount()-(DWORD)lastForegroundTick>1500)&&idle>=config.idle_seconds*1000&&now>=since+config.idle_seconds*1000){
+        BOOL ready=(!lastForegroundTick||GetTickCount()-(DWORD)lastForegroundTick>1500)
+                   &&idle>=config.idle_seconds*1000&&now>=since+config.idle_seconds*1000;
+        if(!child&&pending&&(opened||ready)){
             pending=FALSE;launched=now;child=start_renderer(path);if(!child)report_progress(NoticeFailed,0,0,0,0);
             if(!child&&retry<2){++retry;pending=TRUE;since=now;}
         }

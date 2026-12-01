@@ -6,7 +6,9 @@ static BOOL request_live_pixels(void* bp,HANDLE* mapping,BYTE** view){
     // unfinished background work; completed immutable cache entries survive.
     HostService* s=&hostService;
     if(s->bg&&WaitForSingleObject(s->done,0)!=WAIT_OBJECT_0)stop_service();
-    else if(s->bg){completedBg=s->bg;completedBgResult=s->r->success?0:1;s->bg=0;}
+    else if(s->bg){
+        completedBg=s->bg;completedBgResult=finish_saved(s);
+    }
     if(!connect_service())goto done;
     DWORD size=(DWORD)f->fullw*f->fullh*4;WCHAR name[100];
     surface_name(name,GetCurrentProcessId(),s->session,f->snapshot);

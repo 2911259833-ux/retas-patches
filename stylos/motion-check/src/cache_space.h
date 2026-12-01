@@ -10,7 +10,8 @@ static int cache_age(const void* a,const void* b){
     return CompareFileTime(&left->data.ftLastWriteTime,&right->data.ftLastWriteTime);
 }
 static BOOL cache_filename(const WCHAR* name){
-    BOOL worker=!wcsncmp(name,L"w-",2),cel=!wcsncmp(name,L"c-",2);if(worker||cel)name+=2;
+    BOOL worker=!wcsncmp(name,L"w-",2),cel=!wcsncmp(name,L"c-",2),display=!wcsncmp(name,L"d-",2);
+    if(worker||cel||display)name+=2;
     if(wcslen(name)!=68)return FALSE;
     for(int i=0;i<64;i++)if(!(name[i]>=L'0'&&name[i]<=L'9')&&!(name[i]>=L'a'&&name[i]<=L'f'))return FALSE;
     return cel?!_wcsicmp(name+64,L".cel"):(!_wcsicmp(name+64,L".frm")||(worker&&!_wcsicmp(name+64,L".map")));

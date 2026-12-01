@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include "../src/frame_cache.h"
 #include "../src/cache_space.h"
+#include "../src/display_bitmap.h"
+#include "retas/numeric.hpp"
 #include "retas/score_motion_check.hpp"
 #include "retas/preview.hpp"
 #include "cel_scheduler.hpp"
@@ -63,6 +65,31 @@ public:
     }
 };
 using DirtyLoader=std::function<std::optional<retas::PreparedMotionCel>(const fs::path&)>;
+static bool store_pixels(const fs::path& out,const fs::path& path,int w,int h,std::span<const BYTE> pixels){
+    Header header{FrameZlib,DWORD(w),DWORD(h),0,{}};
+    auto digest=fingerprint(pixels);std::copy(digest.begin(),digest.end(),header.digest);
+    auto capacity=compressBound(static_cast<uLong>(pixels.size()));std::vector<BYTE> packed(capacity);
+    if(compress2(packed.data(),&capacity,pixels.data(),static_cast<uLong>(pixels.size()),1)!=Z_OK)return false;
+    header.size=capacity;
+    return store_cache_file(out.c_str(),path.c_str(),&header,sizeof(header),packed.data(),header.size);
+}
+
+// Use the same GDI halftone conversion as the player. A display-sized copy is
+// optional; the canonical frame remains usable if GDI or the cache is full.
+static void prepare_display(const fs::path& out,const fs::path& full,const Hash& key,
+                            int w,int h,int dw,int dh){
+    WCHAR name[72];if(!display_frame_name(key.data(),dw,dh,name))return;
+    const auto path=out/name;
+    std::error_code ec;if(fs::exists(path,ec))return;
+    std::vector<BYTE> pixels;if(!cached_pixels(full,w,h,&pixels))return;
+    HDC dc=GetDC(nullptr);if(!dc)return;
+    BITMAPINFO info;bitmap_info(&info,dw,dh);void* bits=nullptr;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    bool ready=bitmap&&blit_pixels(dc,bitmap,dw,dh,pixels.data(),w,h);
+    if(ready){GdiFlush();pixels.resize(size_t(dw)*dh*4);memcpy(pixels.data(),bits,pixels.size());}
+    if(bitmap)DeleteObject(bitmap);ReleaseDC(nullptr,dc);
+    if(ready)store_pixels(out,path,dw,dh,pixels);
+}
 static void write_frame(const fs::path& out,const fs::path& path,const retas::Raster& image,
                         RenderPool& pool,BYTE* shared,bool persist){
     const auto bytes=size_t(image.width)*image.height*4;
@@ -78,20 +105,15 @@ static void write_frame(const fs::path& out,const fs::path& path,const retas::Ra
     });
     if(shared)memcpy(shared,pixels.data(),bytes);
     if(!persist)return;
-    Header header{FrameZlib,DWORD(image.width),DWORD(image.height),0,{}};
-    auto digest=fingerprint(pixels);std::copy(digest.begin(),digest.end(),header.digest);
-    auto capacity=compressBound(static_cast<uLong>(pixels.size()));std::vector<BYTE> packed(capacity);
-    if(compress2(packed.data(),&capacity,pixels.data(),static_cast<uLong>(pixels.size()),1)!=Z_OK)
-        throw std::runtime_error("Frame compression failed");
-    header.size=capacity;
-    if(!store_cache_file(out.c_str(),path.c_str(),&header,sizeof(header),packed.data(),DWORD(capacity))&&!shared)
+    if(!store_pixels(out,path,image.width,image.height,pixels)&&!shared)
         throw std::runtime_error("Cannot publish frame within the disk budget");
 
 }
 
 static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::path& out,const CacheContext& ctx,
         const RenderSettings& config,RenderPool& pool,MotionRequest* status=nullptr,BYTE* shared=nullptr,
-        const std::map<fs::path,Hash>* expected=nullptr,const DirtyLoader& dirty_loader={},LiveFrames* volatile_frames=nullptr){
+        const std::map<fs::path,Hash>* expected=nullptr,const DirtyLoader& dirty_loader={},LiveFrames* volatile_frames=nullptr,
+        double display_scale=100){
     const auto frames=plan.unique_frames();const auto [w,h]=plan.unscaled_size();
     const auto& settings=plan.settings();Hash prefs{};
     if(!worker_settings_key(100,settings.background,settings.show_score_layer,settings.darken,settings.show_shadow_layer,
@@ -189,6 +211,18 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
     }
     pool.set_limit(1);
     for(auto n:pending){if(dirty_loader)mark(n,false,true);else attempt(n,nullptr);}
+    if(!shared&&display_scale>0&&display_scale<100){
+        const auto dw=retas::legacy_rt_double_to_int(w*display_scale*.01);
+        const auto dh=retas::legacy_rt_double_to_int(h*display_scale*.01);
+        if(dw&&dh&&*dw>0&&*dh>0&&(*dw!=w||*dh!=h)){
+            for(size_t i=0;i<outputs.size();++i){
+                if(outputs[i].empty())continue;
+                try{prepare_display(out,outputs[i],keys[i],w,h,*dw,*dh);}
+                catch(const std::bad_alloc&){break;}
+                catch(const std::runtime_error&){/* Playback can scale the canonical frame. */}
+            }
+        }
+    }
     for(size_t i=0;i<frames.size();++i)if(!shared&&fs::exists(outputs[i]))std::cout<<"Frame "<<frames[i]<<" "<<outputs[i].filename().string()<<"\n";
     std::cerr<<"cache: finalHits="<<result.cached<<" composed="<<result.written<<" drawingHits="<<result.cel_hits
              <<" drawingsPrepared="<<result.cel_renders<<" native="<<result.fallback<<"\n";
@@ -207,14 +241,14 @@ static void saved(const fs::path& scene,const fs::path& out,const fs::path& pref
     retas::MotionCheckSettings settings;
     const auto options=prefs/L"Data/MotionCheckDlg/pref.pff";
     if(fs::exists(options))settings=retas::load_stylos_motion_preferences(retas::decode_preference_archive(retas::read_file(options)));
-    settings.scale=100;
+    const double display_scale=settings.scale;settings.scale=100;
     retas::CutFolderRootLoadSettings load;load.read_only=true;load.model_root="C:\\ScoreCut";load.metadata_encoding.code_page=GetACP();
     auto project=retas::ScoreWorkflow::open(scene,load);
     if(!project.cut_folder())throw std::runtime_error(project.association_error());
     retas::ScoreMotionCheckSession plan(project.document(),*project.cut_folder(),settings,{},retas::default_batch_image_codecs(),{},{},retas::ScoreMotionRenderer::Stylos260);
     project.close();if(fingerprint_file(scene)!=scene_hash)throw std::runtime_error("Sheet changed while opening");
     fs::create_directories(out);
-    render_plan(plan,out,ctx,config,pool,status);
+    render_plan(plan,out,ctx,config,pool,status,nullptr,nullptr,{},nullptr,display_scale);
 }
 
 struct View {

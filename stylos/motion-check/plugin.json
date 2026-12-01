@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "motion-check",
   "name": "运动检查与后台预渲染",
-  "version": "0.2.4",
+  "version": "0.2.6",
   "module": "module.dll",
   "settings": "动检预渲染",
   "order": 20,

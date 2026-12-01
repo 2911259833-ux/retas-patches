@@ -5,6 +5,22 @@ static RenderSettings qa_settings(void){RenderSettings s={1,6,1,1024,512,{0}};wc
 // Integration test needs an installed rcwCmn.dll and the matching 64-bit worker beside this EXE.
 #include "src/engine.c"
 #define CHECK(cond) do{if(!(cond)){fprintf(stderr,"failed line %d: %s\n",__LINE__,#cond);return 1;}}while(0)
+static int check_digest_revision(void){
+    WCHAR path[MAX_PATH];CHECK(GetTempFileNameW(qaRoot,L"cel",0,path));
+    BYTE before[32],after[32],actual[32];FILETIME original;DWORD written=0;
+    for(BYTE value=1;value<=2;++value){
+        HANDLE file=CreateFileW(path,GENERIC_WRITE|FILE_READ_ATTRIBUTES,0,NULL,OPEN_EXISTING,0,NULL);
+        CHECK(file!=INVALID_HANDLE_VALUE&&WriteFile(file,&value,1,&written,NULL)&&written==1);
+        if(value==2)CHECK(SetFileTime(file,NULL,NULL,&original));
+        CloseHandle(file);
+        if(value==1){
+            WIN32_FILE_ATTRIBUTE_DATA attr;CHECK(GetFileAttributesExW(path,GetFileExInfoStandard,&attr));
+            original=attr.ftLastWriteTime;CHECK(playback_digest(path,before));
+        }
+    }
+    CHECK(playback_digest(path,after)&&file_digest(path,actual));
+    CHECK(memcmp(before,after,32)&&!memcmp(after,actual,32));DeleteFileW(path);return 0;
+}
 static int check_notice(void){
     HMODULE cc=LoadLibraryW(L"comctl32.dll");CHECK(cc);
     typedef BOOL (WINAPI *Init)(const INITCOMMONCONTROLSEX*);
@@ -13,16 +29,28 @@ static int check_notice(void){
     HWND frame=CreateWindowW(L"STATIC",L"test",WS_OVERLAPPED,0,0,600,100,NULL,NULL,NULL,NULL);
     HWND bar=CreateWindowW(STATUSCLASSNAMEW,L"Host text",WS_CHILD|WS_VISIBLE,0,0,600,20,frame,(HMENU)101,NULL,NULL);
     CHECK(frame&&bar);attach_bar(bar,0);CHECK(progressLabel);
+    int parts[]={90,-1};
+    CHECK(SendMessageW(bar,SB_SETPARTS,2,(LPARAM)parts));
     SendMessageW(bar,SB_SETTEXTW,0,(LPARAM)L"Host text");
+    SendMessageW(bar,SB_SETTEXTW,1,(LPARAM)L"RETAS STUDIO Stylos");
     WCHAR text[140];report_progress(NoticeStarting,0,0,0,0);paint_progress(progressLabel,0,0,0);
     GetWindowTextW(progressLabel,text,140);CHECK(wcsstr(text,L"开始"));
     report_progress(NoticeRunning,3,9,2,0);paint_progress(progressLabel,0,0,0);
     GetWindowTextW(progressLabel,text,140);CHECK(wcsstr(text,L"3 / 9"));
-    report_progress(NoticeDone,9,9,2,0);paint_progress(progressLabel,0,0,0);
-    GetWindowTextW(progressLabel,text,140);CHECK(wcsstr(text,L"完成"));
+    report_progress(NoticeDone,7,7,6,0);paint_progress(progressLabel,0,0,0);
+    GetWindowTextW(progressLabel,text,140);CHECK(!wcscmp(text,L"预渲染完成  7 / 7   缓存命中 6"));
+    RECT label,next;GetClientRect(progressLabel,&label);CHECK(label.right>=status_text_width(progressLabel,text));
+    GetWindowRect(progressLabel,&label);MapWindowPoints(NULL,bar,(POINT*)&label,2);
+    CHECK(SendMessageW(bar,SB_GETRECT,1,(LPARAM)&next)&&label.right<=next.left);
     notice.time=GetTickCount64()-4000;paint_progress(progressLabel,0,0,0);
-    CHECK(!(GetWindowLongW(progressLabel,GWL_STYLE)&WS_VISIBLE));
+    CHECK(GetWindowLongW(progressLabel,GWL_STYLE)&WS_VISIBLE);
+    report_progress(NoticeLiveDone,1,0,0,0);
+    notice.time=GetTickCount64()-4000;paint_progress(progressLabel,0,0,0);
+    GetWindowTextW(progressLabel,text,140);CHECK(wcsstr(text,L"完成")&&wcsstr(text,L"7 / 7"));
+    report_progress(NoticeIdle,0,0,0,0);paint_progress(progressLabel,0,0,0);
+    CHECK(SendMessageW(bar,SB_GETPARTS,2,(LPARAM)parts)==2&&parts[0]==90&&parts[1]==-1);
     SendMessageW(bar,SB_GETTEXTW,0,(LPARAM)text);CHECK(!wcscmp(text,L"Host text"));
+    SendMessageW(bar,SB_GETTEXTW,1,(LPARAM)text);CHECK(!wcscmp(text,L"RETAS STUDIO Stylos"));
     DestroyWindow(frame);progressLabel=NULL;return 0;
 }
 static int check_live(const wchar_t* clean){
@@ -76,6 +104,6 @@ int wmain(int argc,wchar_t** argv){
     if(argc!=3)return 2;
     DWORD n=GetFullPathNameW(argv[2],MAX_PATH,qaRoot,NULL);
     if(!n||n>=MAX_PATH-120||GetFileAttributesW(qaRoot)==INVALID_FILE_ATTRIBUTES)return 2;
-    if(check_notice())return 1;
+    if(check_notice()||check_digest_revision())return 1;
     return check_live(argv[1]);
 }

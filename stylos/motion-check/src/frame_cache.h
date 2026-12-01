@@ -21,14 +21,17 @@ static BOOL finish(Digest* d,BYTE out[32]){
 static BOOL sha(const void* p,DWORD n,BYTE out[32]){
     Digest d;if(!hash_init(&d))return FALSE;BOOL ok=add(&d,p,n);return finish(&d,out)&&ok;
 }
+static BOOL digest_handle(HANDLE f,BYTE out[32]){
+    LARGE_INTEGER len;Digest d;
+    if(!GetFileSizeEx(f,&len)||len.QuadPart>256LL*1024*1024||!hash_init(&d))return FALSE;
+    BYTE b[32768];DWORD n;BOOL ok=TRUE;LONGLONG total=0;
+    do{if(!ReadFile(f,b,sizeof(b),&n,0)||!add(&d,b,n)){ok=FALSE;break;}total+=n;}while(n);
+    return finish(&d,out)&&ok&&total==len.QuadPart;
+}
 static BOOL file_digest(const wchar_t* path,BYTE out[32]){
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,0,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,0);
     if(f==INVALID_HANDLE_VALUE)return FALSE;
-    LARGE_INTEGER len;Digest d;
-    if(!GetFileSizeEx(f,&len)||len.QuadPart>256LL*1024*1024||!hash_init(&d)){CloseHandle(f);return FALSE;}
-    BYTE b[32768];DWORD n;BOOL ok=TRUE;LONGLONG total=0;
-    do{if(!ReadFile(f,b,sizeof(b),&n,0)||!add(&d,b,n)){ok=FALSE;break;}total+=n;}while(n);
-    CloseHandle(f);return finish(&d,out)&&ok&&total==len.QuadPart;
+    BOOL ok=digest_handle(f,out);CloseHandle(f);return ok;
 }
 
 // Freeze the actual pixel settings. An active playback can still hold an
@@ -57,6 +60,14 @@ static void worker_frame_name(const BYTE key[32],wchar_t out[72]){
     out[0]=L'w';out[1]=L'-';
     for(unsigned i=0;i<32;i++){out[2+2*i]=digits[key[i]>>4];out[3+2*i]=digits[key[i]&15];}
     wcscpy(out+66,L".frm");
+}
+
+static BOOL display_frame_name(const BYTE content[32],DWORD width,DWORD height,WCHAR name[72]){
+    Digest d;BYTE key[32];DWORD size[]={width,height};
+    if(!hash_init(&d))return FALSE;
+    BOOL ok=add(&d,content,32)&&add(&d,size,sizeof(size));
+    if(!finish(&d,key)||!ok)return FALSE;
+    worker_frame_name(key,name);name[0]=L'd';return TRUE;
 }
 
 // Exposure representatives depend on the saved timeline and selected display bank.

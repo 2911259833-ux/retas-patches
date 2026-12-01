@@ -208,6 +208,7 @@
 !/stylos/cross-over-mac/*/*.S
 !/stylos/cross-over-mac/crossover_layout.py
 !/stylos/motion-check/src/frame_cache.h
+!/stylos/motion-check/src/display_bitmap.h
 !/stylos/motion-check/worker/
 !/stylos/motion-check/worker/*.cpp
 !/stylos/motion-check/worker/cel_scheduler.hpp

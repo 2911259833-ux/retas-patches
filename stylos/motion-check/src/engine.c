@@ -1,6 +1,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winioctl.h>
 #include <wincrypt.h>
 #include <compressapi.h>
 #include <stdint.h>
@@ -55,11 +56,52 @@ typedef struct {
 } Frame;
 static __thread Frame current;
 #include "live_paint.h"
+// A drawing is commonly held across many exposures. Reuse its hash only when
+// the same file still has the same journal revision, with writers excluded.
+typedef struct {
+    DWORD volume;
+    DWORD indexHigh,indexLow,sizeHigh,sizeLow;
+    FILETIME writeTime;
+    USN usn;
+    BYTE digest[32];
+} DrawingDigest;
+static __thread DrawingDigest drawingDigests[512];
+static __thread unsigned nextDigest;
+static BOOL playback_digest(const WCHAR* path,BYTE digest[32]){
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,
+                            OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,NULL);
+    if(file==INVALID_HANDLE_VALUE)return file_digest(path,digest);
+    BY_HANDLE_FILE_INFORMATION info;
+    union {USN_RECORD record;BYTE buffer[4096];} data;
+    DWORD got=0;
+    BOOL versioned=GetFileInformationByHandle(file,&info)&&
+        DeviceIoControl(file,FSCTL_READ_FILE_USN_DATA,NULL,0,&data,sizeof(data),&got,NULL)&&
+        got>=FIELD_OFFSET(USN_RECORD,FileName)&&data.record.MajorVersion==2&&data.record.Usn>0;
+    if(versioned){
+        for(unsigned i=0;i<ARRAYSIZE(drawingDigests);++i){
+            const DrawingDigest* entry=&drawingDigests[i];
+            if(entry->usn==data.record.Usn&&entry->volume==info.dwVolumeSerialNumber&&
+               entry->indexHigh==info.nFileIndexHigh&&entry->indexLow==info.nFileIndexLow&&
+               entry->sizeHigh==info.nFileSizeHigh&&entry->sizeLow==info.nFileSizeLow&&
+               !CompareFileTime(&entry->writeTime,&info.ftLastWriteTime)){
+                memcpy(digest,entry->digest,32);CloseHandle(file);return TRUE;
+            }
+        }
+    }
+    BOOL ok=digest_handle(file,digest);
+    if(ok&&versioned){
+        DrawingDigest* entry=&drawingDigests[nextDigest++%ARRAYSIZE(drawingDigests)];
+        *entry=(DrawingDigest){info.dwVolumeSerialNumber,info.nFileIndexHigh,info.nFileIndexLow,
+            info.nFileSizeHigh,info.nFileSizeLow,info.ftLastWriteTime,data.record.Usn,{0}};
+        memcpy(entry->digest,digest,32);
+    }
+    CloseHandle(file);return ok;
+}
 static void append_file(const wchar_t* path){
     Frame* f=&current;if(!f->valid)return;
     if(f->count>=MaxFrameInputs){f->valid=FALSE;return;}
     Dependency* d=f->deps+f->count++;
-    wcscpy(d->path,path);f->valid=file_digest(path,d->id)&&add(&f->key,d->id,32);
+    wcscpy(d->path,path);f->valid=playback_digest(path,d->id)&&add(&f->key,d->id,32);
 }
 typedef struct OpenCel {void* doc;struct OpenCel* next;} OpenCel;
 static __thread OpenCel* cel_list;
@@ -122,28 +164,11 @@ static FARPROC host_zlib(const char* name){
     HMODULE zlib=GetModuleHandleW(L"zlib.dll");
     return zlib?GetProcAddress(zlib,name):NULL;
 }
-static void bitmap_info(BITMAPINFO* bi,int w,int h){
-    memset(bi,0,sizeof(*bi));bi->bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi->bmiHeader.biWidth=w;
-    bi->bmiHeader.biHeight=-h;bi->bmiHeader.biPlanes=1;bi->bmiHeader.biBitCount=32;
-}
+#include "display_bitmap.h"
 static BOOL getall(HANDLE f,void* p,DWORD n){DWORD r=0;return ReadFile(f,p,n,&r,0)&&r==n;}
-static BOOL blit_pixels(HDC dc,HBITMAP bm,int dw,int dh,const BYTE* data,int width,int height){
-    BOOL ok=FALSE;
-    BITMAPINFO info;bitmap_info(&info,width,height);
-    if(bm&&dc){
-        if(width==dw&&height==dh)ok=SetDIBits(dc,bm,0,height,data,&info,DIB_RGB_COLORS)==height;
-        else{
-            HDC mem=CreateCompatibleDC(dc);if(mem){HGDIOBJ old=SelectObject(mem,bm);
-                SetStretchBltMode(mem,HALFTONE);SetBrushOrgEx(mem,0,0,NULL);
-                int rows=StretchDIBits(mem,0,0,dw,dh,0,0,width,height,data,&info,DIB_RGB_COLORS,SRCCOPY);
-                ok=rows>0;SelectObject(mem,old);DeleteDC(mem);}
-        }
-    }
-    return ok;
-}
 static __thread BOOL log_size;
 static BOOL display_pixels(void* bp,void* bitmap,const BYTE* data,int width,int height){
-    Frame* f=&current;if(log_size){trace("display-size",f->w,f->h);trace("source-size",width,height);log_size=FALSE;}
+    Frame* f=&current;if(log_size){trace("display-size",f->w,f->h);trace("source-size",f->fullw,f->fullh);log_size=FALSE;}
     HWND window=PTR(PTR(bp,-0x1c),8);
     CALLPTR(0x9d011c,BmpCreate)(bitmap,window,f->w,f->h,32,1,0);
     HBITMAP bm=PTR(bitmap,0x10);HDC dc=GetDC(window);
@@ -151,9 +176,9 @@ static BOOL display_pixels(void* bp,void* bitmap,const BYTE* data,int width,int 
     if(dc)ReleaseDC(window,dc);if(!ok&&bm)CALLPTR(0x9cfa00,DestroyBitmap)(bitmap);
     return ok;
 }
-static BOOL load_frame(void* bp,void* bitmap,int width,int height){
-    Frame* f=&current;DWORD size=(DWORD)width*height*4;
-    HANDLE fd=CreateFileW(f->file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0);
+static BOOL load_frame(void* bp,void* bitmap,const WCHAR* path,int width,int height){
+    DWORD size=(DWORD)width*height*4;
+    HANDLE fd=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0);
     if(fd==INVALID_HANDLE_VALUE)return FALSE;
     Header h;LARGE_INTEGER fileSize;BYTE *blob=0,*pixels=0;BOOL ok=FALSE;DECOMPRESSOR_HANDLE z=0;
     if(!GetFileSizeEx(fd,&fileSize)||!getall(fd,&h,sizeof(h))||(h.magic!=FrameXpress&&h.magic!=FrameZlib)||h.w!=(DWORD)width||h.h!=(DWORD)height||!h.size||h.size>(h.magic==FrameZlib?size+(size>>12)+(size>>14)+(size>>25)+13:size+65536)||fileSize.QuadPart!=sizeof(h)+h.size)goto done;
@@ -189,6 +214,11 @@ static void track_slot(void* bp,void* bitmap,int w,int h){
     live_slots[live_count++]=bitmap;
 }
 #include "live_request.h"
+static void queue_bitmap(const WCHAR* path,void* bitmap);
+static BOOL scaled_frame_path(const WCHAR* dir,const BYTE content[32],const Frame* f,WCHAR path[MAX_PATH]){
+    if(f->live||(f->fullw==f->w&&f->fullh==f->h))return FALSE;
+    WCHAR name[72];return display_frame_name(content,f->w,f->h,name)&&swprintf(path,MAX_PATH,L"%ls\\%ls",dir,name)>=0;
+}
 static int begin_frame(void* bp,void* bitmap){
     Frame* f=&current;f->probing=FALSE;f->valid=FALSE;f->missing=FALSE;f->file[0]=0;f->count=f->nsources=0;f->capture=-1;f->live=FALSE;memset(f->context,0,sizeof(f->context));f->snapshot=InterlockedIncrement(&serialNumber);int frame=V(bp,-0x14);
     int slot=(int)(((intptr_t)bitmap-(intptr_t)PTR(bp,-0x78))/40);
@@ -226,18 +256,22 @@ static int begin_frame(void* bp,void* bitmap){
     BYTE key[32];if(!finish(&f->key,key)||!f->valid||f->capture>=0)return 0;
     wchar_t hex[65];for(int i=0;i<32;i++)swprintf(hex+i*2,3,L"%02x",key[i]);
     if(swprintf(f->file,MAX_PATH,L"%ls\\%ls.frm",dir,hex)<0){f->valid=FALSE;return 0;}
-    BYTE prefs[32],ids[MaxFrameInputs][32],content[32];WCHAR name[72],legacy[MAX_PATH];
-    wcscpy(legacy,f->file);
+    BYTE prefs[32],ids[MaxFrameInputs][32],content[32];WCHAR name[72],fullPath[MAX_PATH],scaledPath[MAX_PATH];
     for(unsigned i=0;i<f->nsources;++i)memcpy(ids[i],f->sources[i].id,32);
     if(worker_settings_key(100,(DWORD)V(bp,-0xe0),*(WORD*)((char*)bp-0xa0),V(bp,-0xc4),V(bp,-0xd8),f->all,
                            f->fullw,f->fullh,prefs)&&exposure_key(prefs,f->context,ids,f->nsources,f->missing,f->fullw,f->fullh,content)){
         worker_frame_name(content,name);
-        BOOL hit=swprintf(f->file,MAX_PATH,L"%ls\\%ls",dir,name)>=0&&!f->live&&load_frame(bp,bitmap,f->fullw,f->fullh);
-        wcscpy(f->file,legacy);
-        if(hit){track_slot(bp,bitmap,f->w,f->h);trace("content-hit",frame,slot);return 1;}
-        if(live_frame(bp,bitmap)){track_slot(bp,bitmap,f->w,f->h);trace("ipc-hit",frame,slot);return 1;}
+        BOOL scaled=scaled_frame_path(dir,content,f,scaledPath);
+        if(scaled&&load_frame(bp,bitmap,scaledPath,f->w,f->h)){
+            track_slot(bp,bitmap,f->w,f->h);trace("display-hit",frame,slot);return 1;
+        }
+        BOOL hit=!f->live&&swprintf(fullPath,MAX_PATH,L"%ls\\%ls",dir,name)>=0&&load_frame(bp,bitmap,fullPath,f->fullw,f->fullh);
+        if(hit||live_frame(bp,bitmap)){
+            if(scaled)queue_bitmap(scaledPath,bitmap);
+            track_slot(bp,bitmap,f->w,f->h);trace(hit?"content-hit":"ipc-hit",frame,slot);return 1;
+        }
     }
-    if(!f->dirtySheet&&!f->live&&!f->missing&&load_frame(bp,bitmap,f->w,f->h)){
+    if(!f->dirtySheet&&!f->live&&!f->missing&&load_frame(bp,bitmap,f->file,f->w,f->h)){
         track_slot(bp,bitmap,f->w,f->h);trace("hit",frame,slot);return 1;
     }
     trace("miss",frame,slot);return 0;
@@ -274,22 +308,26 @@ done:
 static VOID CALLBACK write_later(PTP_CALLBACK_INSTANCE ctx,void* ptr){
     WriteTask* task=ptr;publish(task);free(task->pixels);free(task);InterlockedDecrement(&queued);
 }
-EXPORT void __cdecl StoreFrame(void* bp,void* bitmap){
-    Frame* f=&current;if(!f->valid||f->missing||f->live||f->dirtySheet||!f->file[0]||!unchanged())return;
-    track_slot(bp,bitmap,f->w,f->h);
+static void queue_bitmap(const WCHAR* path,void* bitmap){
+    Frame* f=&current;
     if(InterlockedIncrement(&queued)>2){InterlockedDecrement(&queued);return;}
     WriteTask* task=NULL;BITMAP bm;HBITMAP handle=PTR(bitmap,0x10);
     if(!handle||!GetObjectW(handle,sizeof(bm),&bm)||bm.bmWidth!=f->w||bm.bmHeight!=f->h)goto done;
     task=calloc(1,sizeof(*task));if(!task)goto done;
     task->w=f->w;task->h=f->h;task->frame=f->frame;task->size=(DWORD)f->w*f->h*4;
-    wcscpy(task->path,f->file);task->pixels=malloc(task->size);if(!task->pixels)goto done;
+    wcscpy(task->path,path);task->pixels=malloc(task->size);if(!task->pixels)goto done;
     BITMAPINFO bi;bitmap_info(&bi,f->w,f->h);
     HDC dc=GetDC(NULL);int rows=GetDIBits(dc,handle,0,f->h,task->pixels,&bi,DIB_RGB_COLORS);ReleaseDC(NULL,dc);
     if(rows==f->h){
-        if(TrySubmitThreadpoolCallback(write_later,task,NULL)){f->valid=FALSE;return;}
+        if(TrySubmitThreadpoolCallback(write_later,task,NULL))return;
     }
 done:
-    if(task){free(task->pixels);free(task);}InterlockedDecrement(&queued);f->valid=FALSE;
+    if(task){free(task->pixels);free(task);}InterlockedDecrement(&queued);
+}
+EXPORT void __cdecl StoreFrame(void* bp,void* bitmap){
+    Frame* f=&current;if(!f->valid||f->missing||f->live||f->dirtySheet||!f->file[0]||!unchanged())return;
+    track_slot(bp,bitmap,f->w,f->h);
+    queue_bitmap(f->file,bitmap);f->valid=FALSE;
 }
 typedef void (__cdecl *Raster)(const RECT*,BYTE*,const BYTE*,int,int,DWORD);
 #define FAST_RASTER ((Raster)0x9cee80)

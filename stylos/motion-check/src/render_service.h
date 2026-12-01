@@ -4,19 +4,64 @@
 
 enum { NoticeIdle,NoticeStarting,NoticeRunning,NoticeDone,NoticeCancelled,NoticeFailed,NoticeLive,NoticeLiveDone };
 typedef struct {LONG kind,done,total,hits,native;ULONGLONG time;} RenderNotice;
-static RenderNotice notice;
+static RenderNotice notice,completedNotice;
 static SRWLOCK noticeLock=SRWLOCK_INIT;
 static HWND progressLabel;
+static int hostFirstEdge,progressFirstEdge=-1;
+
+static int status_text_width(HWND window,const WCHAR* text){
+    HDC dc=GetDC(window);if(!dc)return 0;
+    HFONT font=(HFONT)SendMessageW(window,WM_GETFONT,0,0);
+    HGDIOBJ previous=font?SelectObject(dc,font):NULL;
+    SIZE size={0};GetTextExtentPoint32W(dc,text,(int)wcslen(text),&size);
+    if(previous)SelectObject(dc,previous);ReleaseDC(window,dc);
+    return size.cx;
+}
+
+// Grow the native first part along with the label, so the next host message
+// starts after the progress text. Restore the host's edge when the label hides.
+static void fit_progress_pane(HWND bar,int width){
+    int edges[256];
+    LRESULT count=SendMessageW(bar,SB_GETPARTS,ARRAYSIZE(edges),(LPARAM)edges);
+    if(count<2||count>ARRAYSIZE(edges)||edges[0]<0){progressFirstEdge=-1;return;}
+    if(edges[0]!=progressFirstEdge)hostFirstEdge=edges[0];
+    int wanted=hostFirstEdge;
+    if(width>hostFirstEdge){
+        RECT client;GetClientRect(bar,&client);
+        int end=edges[1]<0?client.right:min(edges[1],client.right);
+        WCHAR next[256];LRESULT info=SendMessageW(bar,SB_GETTEXTLENGTHW,1,0);
+        int reserve=max(0,(end-hostFirstEdge)/2);
+        if(!(HIWORD(info)&SBT_OWNERDRAW)&&LOWORD(info)<ARRAYSIZE(next)){
+            next[0]=0;SendMessageW(bar,SB_GETTEXTW,1,(LPARAM)next);
+            reserve=status_text_width(bar,next)+8;
+            if(SendMessageW(bar,SB_GETICON,1,0)>0)reserve+=GetSystemMetrics(SM_CXSMICON);
+        }
+        wanted=max(hostFirstEdge,min(width,end-reserve));
+    }
+    if(wanted!=edges[0]){
+        edges[0]=wanted;
+        if(SendMessageW(bar,SB_SETPARTS,count,(LPARAM)edges))progressFirstEdge=wanted;
+    }
+}
 static void report_progress(LONG kind,LONG done,LONG total,LONG hits,LONG native){
     AcquireSRWLockExclusive(&noticeLock);
     notice=(RenderNotice){kind,done,total,hits,native,GetTickCount64()};
+    if(kind==NoticeStarting)completedNotice=(RenderNotice){0};
+    if(kind==NoticeDone)completedNotice=notice;
     ReleaseSRWLockExclusive(&noticeLock);
 }
 static void CALLBACK paint_progress(HWND label,UINT msg,UINT_PTR timer,DWORD elapsed){
     (void)msg;(void)timer;(void)elapsed;
-    AcquireSRWLockShared(&noticeLock);RenderNotice n=notice;ReleaseSRWLockShared(&noticeLock);
-    if(n.kind==NoticeIdle||((n.kind==NoticeDone||n.kind==NoticeCancelled||n.kind==NoticeFailed||n.kind==NoticeLive||n.kind==NoticeLiveDone)
-        &&GetTickCount64()-n.time>3000)){ShowWindow(label,SW_HIDE);return;}
+    AcquireSRWLockShared(&noticeLock);RenderNotice n=notice;
+    if((n.kind==NoticeLive||n.kind==NoticeLiveDone)&&GetTickCount64()-n.time>3000)n=completedNotice;
+    ReleaseSRWLockShared(&noticeLock);
+    if(n.kind==NoticeIdle||((n.kind==NoticeCancelled||n.kind==NoticeFailed)
+        &&GetTickCount64()-n.time>3000)){
+        if(GetWindowLongW(label,GWL_STYLE)&WS_VISIBLE){
+            ShowWindow(label,SW_HIDE);fit_progress_pane(GetParent(label),0);
+        }
+        return;
+    }
     WCHAR text[140];const WCHAR* format=NULL;
     switch(n.kind){
     case NoticeStarting:format=L"动检预渲染开始";break;
@@ -28,19 +73,22 @@ static void CALLBACK paint_progress(HWND label,UINT msg,UINT_PTR timer,DWORD ela
     default:format=L"动检预渲染失败";break;
     }
     swprintf(text,140,format,n.done,n.total,n.hits,n.native);
-    HWND bar=GetParent(label);RECT rect;
+    HWND bar=GetParent(label);RECT rect,client;
+    fit_progress_pane(bar,status_text_width(label,text)+8);
     if(!SendMessageW(bar,SB_GETRECT,0,(LPARAM)&rect))GetClientRect(bar,&rect);
-    if(rect.right>rect.left+440)rect.right=rect.left+440;
+    GetClientRect(bar,&client);rect.right=min(rect.right,client.right);
     WCHAR old[140];GetWindowTextW(label,old,140);if(wcscmp(old,text))SetWindowTextW(label,text);
-    SetWindowPos(label,HWND_TOP,rect.left+3,rect.top,rect.right-rect.left-3,rect.bottom-rect.top,
+    SetWindowPos(label,HWND_TOP,rect.left+3,rect.top,max(0,rect.right-rect.left-3),rect.bottom-rect.top,
                  SWP_NOACTIVATE|SWP_SHOWWINDOW);
 }
 static BOOL CALLBACK attach_bar(HWND bar,LPARAM unused){
     WCHAR cls[64];GetClassNameW(bar,cls,64);
     if(_wcsicmp(cls,L"msctls_statusbar32")||GetDlgCtrlID(bar)!=101)return TRUE;
-    progressLabel=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_LEFT|SS_CENTERIMAGE|SS_NOPREFIX,
+    progressLabel=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_LEFT|SS_CENTERIMAGE|SS_NOPREFIX|SS_ENDELLIPSIS,
                                   0,0,1,1,bar,NULL,GetModuleHandleW(NULL),NULL);
     if(progressLabel){
+        progressFirstEdge=-1;
+        SetWindowLongPtrW(bar,GWL_STYLE,GetWindowLongPtrW(bar,GWL_STYLE)|WS_CLIPCHILDREN);
         SendMessageW(progressLabel,WM_SETFONT,SendMessageW(bar,WM_GETFONT,0,0),FALSE);
         SetTimer(progressLabel,1,150,paint_progress);
     }
@@ -108,12 +156,18 @@ static DWORD start_renderer(const wchar_t* sheet){
     }
     ReleaseSRWLockExclusive(&serviceLock);return result;
 }
+// Called under serviceLock after the completion event has been signalled.
+static int finish_saved(HostService* s){
+    int result=s->r->success?0:1;
+    report_progress(result?NoticeFailed:NoticeDone,s->r->completed,s->r->total,s->r->cached,s->r->fallback);
+    s->bg=0;return result;
+}
 // -1 while running, 23 if a newer foreground request took precedence.
 static int poll_saved(DWORD job,BOOL cancel){
     int result=-1;AcquireSRWLockExclusive(&serviceLock);HostService* s=&hostService;
     if(job!=s->bg)result=job==completedBg?completedBgResult:23;
     else if(WaitForSingleObject(s->done,0)==WAIT_OBJECT_0){
-        result=s->r->success?0:1;report_progress(result?NoticeFailed:NoticeDone,s->r->completed,s->r->total,s->r->cached,s->r->fallback);s->bg=0;
+        result=finish_saved(s);
     }else if(cancel||WaitForSingleObject(s->process,0)==WAIT_OBJECT_0){
         result=cancel?23:1;stop_service();report_progress(cancel?NoticeCancelled:NoticeFailed,0,0,0,0);
     }else report_progress(NoticeRunning,s->r->completed,s->r->total,s->r->cached,s->r->fallback);
