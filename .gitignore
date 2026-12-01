@@ -70,6 +70,12 @@
 /packages/
 
 # Shared canvas input lifecycle, rotation and pointer-centred wheel zoom
+!/better-canvas/hold-rotate-eraser/
+!/better-canvas/hold-rotate-eraser/HoldRotate.c
+!/better-canvas/hold-rotate-eraser/HoverCall.S
+!/better-canvas/hold-rotate-eraser/README.md
+!/better-canvas/hold-rotate-eraser/build.json
+!/better-canvas/hold-rotate-eraser/plugin.json
 !/better-canvas/
 !/better-canvas/zoom/
 !/better-canvas/CanvasView.h
