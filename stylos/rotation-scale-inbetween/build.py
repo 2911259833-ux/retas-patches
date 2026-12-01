@@ -96,7 +96,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         installer = build_installer(args.zig, Path(tmp))
         shutil.copy2(installer, args.output/installer.name)
-        with zipfile.ZipFile(args.output/"Stylos-Inbetween-x86.zip","w",zipfile.ZIP_DEFLATED) as package:
+        version = json.loads((FOLDER/"plugin.json").read_bytes())["version"]
+        with zipfile.ZipFile(args.output/f"Stylos-Inbetween-x86-{version}.zip","w",zipfile.ZIP_DEFLATED) as package:
             package.write(installer,installer.name)
             package.write(FOLDER.parents[1]/"LICENSE","LICENSE")
             for guide in ("README.md","README.zh-CN.md","README.ja.md"):

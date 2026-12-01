@@ -1,4 +1,4 @@
-# RETAS DevKit 0.3
+# RETAS DevKit 0.4
 
 使用本 SDK 可以独立开发 Stylos 2.6.0 x86 插件。交付物是一个 ZIP，最终用户在 **Stylos 插件管理器 → 从安装包安装…** 选择它并应用。管理器启动时列出本机实际安装的包，安装新 ID 和替换同 ID 的包都使用这个入口。
 
@@ -9,12 +9,16 @@
 ```powershell
 New-Item -ItemType Directory payload
 Copy-Item examples/view-info/plugin.json payload/plugin.json
+Copy-Item examples/view-info/contributor payload/contributor
+Copy-Item LICENSE payload/LICENSE
 zig cc -target x86-windows-gnu -O2 -shared -s -I. examples/view-info/view-info.c module.def -o ViewInfo.dll -luser32
 Copy-Item ViewInfo.dll payload/ViewInfo.dll
 python pack.py payload ViewInfo.zip
 ```
 
-打开管理器，导入 `ViewInfo.zip` 并点击“应用更改”。启动 Stylos，在“环境设置 → 插件 → 当前视图”可看到示例 DLL 从宿主查询的倍率和角度。管理器里的“打开设置”会直接定位该页。停用或卸载也通过管理器执行；应用文件更改前需要退出 Stylos。[示例源码](examples/view-info/view-info.c)
+打包自己的插件时，把适用的许可证放入输入目录的 `LICENSE`，或使用 `--license-file <路径>`、`--license-text <正文>`。相对许可文件路径以输入目录为基准；ZIP 根目录总有一份 `LICENSE`。仓库里的维护插件在 `build.json` 中显式声明 `licenseFile` 或 `licenseText`，第三方素材许可证继续通过 `notices` 随包附带。
+
+打包器会把清单版本附在文件名末尾，例如示例生成 `ViewInfo-1.0.0.zip`。打开管理器，导入该 ZIP 并点击“应用更改”。启动 Stylos，在“环境设置 → 插件 → 当前视图”可看到示例 DLL 从宿主查询的倍率和角度。管理器里的“打开设置”会直接定位该页。停用或卸载也通过管理器执行；应用文件更改前需要退出 Stylos。[示例源码](examples/view-info/view-info.c)
 
 ## 包清单
 
@@ -32,6 +36,7 @@ python pack.py payload ViewInfo.zip
 
 - `id` 以小写字母开头，后续可用小写字母、数字和连字符，最多 64 字符。版本格式为 `major.minor.patch`。同 ID 包更新实现和清单，备份保持原包字节。
 - `module` 是包根目录的 x86 DLL。模块安装到该 ID 的私有目录，通过进程内 ABI 提供功能。模块、原生文件或地址布局均可作为包的实现。
+- `tags` 是可选的标签数组。在插件文件夹放置 UTF-8 文本文件 `contributor`，每行写一位作者。仓库构建工具和独立的 `pack.py` 都会将署名写入清单的 `authors` 数组。也可在打包命令中多次传入 `--tag`、`--author` 追加值。旧包缺少这些字段时仍可安装。
 - `settings` 是环境设置页名称。宿主在 UI 线程上调用 `create_page`，插件返回初始隐藏的子窗口。点击外层“确定”时调用 `accept_page`；取消时直接销毁页，插件可把未提交值保存在控件里。
 - `order` 决定应用布局及分发回调的顺序，默认 0；相同顺序按 ID 排列。`conflicts` 是互斥 ID 数组，`exclusive` 是互斥组名。启用组内某一插件时，管理器停用同组的其他插件。
 - 特定宿主需要从安装根目录加载的文件可以用 `"files":["Example.dll"]` 声明，源文件放在 ZIP 的 `files/Example.dll`。文件名冲突或已有外部文件会在应用前报告。

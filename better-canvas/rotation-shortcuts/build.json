@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Rotation-Shortcuts-x86.zip",
   "sources": [
     "better-canvas/CanvasInput.c",

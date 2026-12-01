@@ -7,8 +7,12 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import zipfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"retas-devkit"))
+from release_output import find_package
 
 
 def verify(manager, base, plugins):
@@ -111,7 +115,7 @@ def verify(manager, base, plugins):
         struct.pack_into("<I",data,pe+88,0)
         exe.write_bytes(data)
         run("--verify")
-        run("--install",plugins/"Stylos-Shortcut-Backup-x86.zip",plugins/"Stylos-Extended-Shortcuts-x86.zip")
+        run("--install",find_package(plugins,"Stylos-Shortcut-Backup-x86.zip"),find_package(plugins,"Stylos-Extended-Shortcuts-x86.zip"))
         assert exe.read_bytes()[pe+22] & 32 == large
         archive = work/"version.skeys"
         run("--backup-keys",archive)

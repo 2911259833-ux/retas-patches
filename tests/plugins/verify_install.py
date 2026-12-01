@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import zipfile
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"retas-devkit"))
+from release_output import find_package
 
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -57,7 +60,18 @@ def main():
         run("--install",sdk,manager,ok=False)
         run("--install",pa,sdk,malformed,ok=False)
         assert digest(exe)==boot and not run("--list").strip()
-        run("--install",sdk,pa,manager,pb)
+        def bundle(name, children):
+            path=work/name
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("manuals/README.md","manual")
+                z.writestr("LICENSE","distribution license")
+                for child in children:z.write(child,child.name)
+            return path
+        run("--install",bundle("invalid-collection.zip",[pa,malformed]),ok=False)
+        assert digest(exe)==boot and not run("--list").strip()
+        collection=bundle("distribution.zip",[sdk,pa,manager,pb])
+        run("--install",collection,pa)
+        assert not (host/"LICENSE").exists() and not (host/"manuals").exists()
         layout=host/".stylos-plugins/layout.json"
         def slot(name):
             region=next(r for r in json.loads(layout.read_bytes())["images"]["Stylos.exe"] if r["region"]==name)
@@ -79,7 +93,7 @@ def main():
         run("--install",bad,ok=False);assert digest(exe)==boot
         for name in ("Canvas-Flip","Rotation-Shortcuts","Mousewheel-Zoom","Fast-Navigation","Better-Canvas-Display",
                      "Native-Tablet","Windows-Ink","Motion-Check","Inbetween","High-DPI"):
-            run("--install",a.packages/("Stylos-"+name+"-x86.zip"),ok=name!="High-DPI" or a.high_dpi)
+            run("--install",find_package(a.packages,"Stylos-"+name+"-x86.zip"),ok=name!="High-DPI" or a.high_dpi)
         full=digest(exe);listing=run("--list")
         assert b"tablet-native disabled" in listing and b"windows-ink enabled" in listing
         backup=work/"backup.zip";run("--backup",backup)

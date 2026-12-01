@@ -25,6 +25,7 @@
 !/stylos/brush-resize/plugin.json
 !/stylos/brush-resize/build.json
 !/stylos/brush-resize/README.md
+!/**/contributor
 !/retas-devkit/modifiers.h
 !/stylos/shortcut-backup/*.json
 !/stylos/shortcut-backup/README.md
@@ -198,6 +199,9 @@
 !/stylos/rotation-scale-inbetween/Pages.rc
 
 !/tools/linked_images.py
+!/tools/package_selection.py
+!/tools/package_bundle.py
+!/distribute.txt
 !/stylos/*/build_image.py
 !/retas-devkit/reference-hashes.json
 !/stylos/rotation-scale-inbetween/precision.S

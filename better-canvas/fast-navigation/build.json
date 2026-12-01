@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Fast-Navigation-x86.zip",
   "sources": [
     "better-canvas/filter-plugin.c",

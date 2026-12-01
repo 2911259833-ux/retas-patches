@@ -3,7 +3,8 @@
   "host": "stylos-2.6.0-x86",
   "id": "hover-plane-picker",
   "name": "悬停选色平面",
-  "version": "1.1.1",
+  "version": "1.1.2",
+  "tags": ["快捷键"],
   "module": "HoverPlanePicker.dll",
   "settings": "悬停选色平面",
   "order": 100

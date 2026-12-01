@@ -14,14 +14,21 @@ ROOT=Path(__file__).resolve().parents[1]
 SDK=ROOT/"retas-devkit"
 sys.path.insert(0,str(SDK))
 from delta import transition
-from pack import archive
+from pack import archive, package_labels, license_bytes, versioned_name
 from release_output import add_output_options, output_directory, write_archive
+from release_docs import publish_documents
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from package_selection import add_selection_options, selection_from_args
 
 
 def build(manifest,args):
     p=json.loads(manifest.read_bytes());folder=manifest.parent
     recipe=json.loads((folder/"build.json").read_bytes())
-    members={"plugin.json":manifest.read_bytes(),"LICENSE":(ROOT/"LICENSE").read_bytes(),"README.md":(folder/recipe.get("guide","README.md")).read_bytes()}
+    filename=versioned_name(recipe["package"],p["version"])
+    guide=(folder/recipe.get("guide","README.md")).read_bytes().replace(recipe["package"].encode(),filename.encode())
+    members={"LICENSE":license_bytes(folder,recipe.get("licenseFile"),recipe.get("licenseText")),
+             "README.md":guide}
+    members["plugin.json"]=package_labels(p, folder, args.tag, args.author)
     with TemporaryDirectory() as temp:
         d=Path(temp)
         if recipe.get("sources"):
@@ -62,10 +69,14 @@ def build(manifest,args):
             layout=runpy.run_path(str(folder/recipe["layoutBuilder"]))["prepare"](folder,args.zig,d,members)
             members["layout.json"]=json.dumps(layout,separators=(",",":")).encode()
         for source in recipe.get("notices",[]):
-            members[Path(source).name]=(folder/source).read_bytes()
+            leaf=Path(source).name
+            if any(name.casefold()==leaf.casefold() for name in members):
+                raise ValueError(f"{manifest}: notice filename collides with a package member: {leaf}")
+            members[leaf]=(folder/source).read_bytes()
         out = output_directory(args, p["id"], p["version"])
-        write_archive(out / recipe["package"], archive(members))
-        print(recipe["package"],flush=True)
+        write_archive(out / filename, archive(members))
+        print(filename,flush=True)
+        return out
 
 
 if __name__=="__main__":
@@ -75,15 +86,38 @@ if __name__=="__main__":
     cli.add_argument("--inbetween",type=Path,help=argparse.SUPPRESS)  # compatibility with older builds
     cli.add_argument("--zig",default="zig")
     cli.add_argument("--tcc",default="tcc.exe")
-    cli.add_argument("--only")
+    cli.add_argument("--only",help="Build one component by ID")
+    add_selection_options(cli)
+    cli.add_argument("--tag", action="append", default=[], help="Add a tag to the selected packages (repeatable)")
+    cli.add_argument("--author", action="append", default=[], help="Add an author to the selected packages (repeatable)")
     cli.add_argument("--build-dir",type=Path,help="Keep the standalone worker's incremental build here")
     cli.add_argument("--cmake",default="cmake")
     cli.add_argument("--trace",action="store_true",help="Instrument a canvas module in a disposable lab")
     args=cli.parse_args()
-    found=False
-    for base in (ROOT/"better-canvas",ROOT/"stylos"):
-        for m in sorted(base.rglob("plugin.json")):
-            if not args.latest and not args.only and "cross-over-mac" in m.parts:continue
-            if (m.parent/"build.json").is_file() and (not args.only or json.loads(m.read_bytes())["id"]==args.only):
-                found=True;build(m,args)
-    if not found:cli.error("Unknown component")
+    manifests={json.loads(m.read_bytes())["id"]:m
+               for base in (ROOT/"better-canvas",ROOT/"stylos")
+               for m in sorted(base.rglob("plugin.json")) if m.with_name("build.json").is_file()}
+    components=[*manifests,"plugin-manager","retas-devkit"]
+    requested=selection_from_args(cli,components,args)
+    if "plugin-manager" in requested and (not args.refs or not all(
+            (args.refs/variant/"base.exe").is_file() for variant in ("chs","chs-laa"))):
+        cli.error("plugin-manager requires --refs with chs/base.exe and chs-laa/base.exe")
+    destination=["--out",args.out] if args.out is not None else ["--latest"] if args.latest else []
+    docs_by_dir={}
+    if args.manual:
+        destination.append("--MANUAL")
+    for name in requested:
+        if name in manifests:
+            out=build(manifests[name],args)
+            docs_by_dir.setdefault(out,[]).append(name)
+        elif name=="plugin-manager":
+            subprocess.run([sys.executable,ROOT/"plugin-manager/build.py","--zig",args.zig,
+                            "--base",args.refs/"chs/base.exe","--base",args.refs/"chs-laa/base.exe",
+                            *destination],check=True)
+        else:
+            subprocess.run([sys.executable,SDK/"build.py",*destination],check=True)
+    if args.out is not None:
+        docs_by_dir.setdefault(args.out,[])
+    if args.manual or args.out is not None:
+        for out, names in docs_by_dir.items():
+            publish_documents(out, overview=args.out is not None, manuals=names if args.manual else ())

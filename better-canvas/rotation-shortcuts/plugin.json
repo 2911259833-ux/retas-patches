@@ -3,6 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "rotation-shortcuts",
   "name": "旋转快捷键与预览器登记",
-  "version": "0.3.2",
+  "version": "0.3.3",
+  "tags": ["快捷键"],
   "module": "module.dll"
 }

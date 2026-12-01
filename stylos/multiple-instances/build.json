@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Multiple-Instances-x86.zip",
   "layoutBuilder": "build_layout.py"
 }

@@ -12,11 +12,12 @@ HERE = Path(__file__).resolve().parent
 SDK = HERE.parent / "retas-devkit"
 sys.path.insert(0,str(SDK))
 from delta import transition
-from pack import archive
+from pack import archive, versioned_name
 from release_output import add_output_options, output_directory, write_archive
+from release_docs import publish_documents
 from stylos260 import link_canvas, digest
 
-VERSION = "0.3.2"
+VERSION = "0.4.3"
 
 BASES = {"b39fd73bb4a186c1e57a5425e42004d0292c1a9699cb0fe1d87c99940170cc8d",
          "1671d29cd1ae996eadad6c77fe2efab9a2c691261b47354706dc3ee9be57ee97"}
@@ -59,7 +60,7 @@ def build(bases, zig, out):
             path=work/name;path.write_bytes(data);args.append("/resource:"+str(path)+","+name)
         subprocess.run([*args,*sorted((HERE/"core").glob("*.cs")),SDK/"PatchMap.cs",SDK/"ImageIdentity.cs",SDK/"ShortcutBinding.cs",version],check=True)
         release={"product":"retas.stylos.manager.x86.v2","version":VERSION}
-        write_archive(out/"Stylos-Plugin-Manager-x86.zip", archive({exe.name:exe.read_bytes(),"update.json":json.dumps(release).encode(),
+        write_archive(out/versioned_name("Stylos-Plugin-Manager-x86.zip",VERSION), archive({exe.name:exe.read_bytes(),"update.json":json.dumps(release).encode(),
                     "README.md":(HERE/"README.md").read_bytes(),"LICENSE":(HERE.parent/"LICENSE").read_bytes()}))
 
 
@@ -68,4 +69,8 @@ if __name__=="__main__":
     p.add_argument("--base",type=Path,action="append",required=True)
     p.add_argument("--zig",default="zig")
     add_output_options(p)
-    a=p.parse_args();build(a.base,a.zig,output_directory(a,"plugin-manager",VERSION))
+    a=p.parse_args()
+    out=output_directory(a,"plugin-manager",VERSION)
+    build(a.base,a.zig,out)
+    if a.manual or a.out is not None:
+        publish_documents(out, overview=a.out is not None, manuals=["plugin-manager"] if a.manual else ())

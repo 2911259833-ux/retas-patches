@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Inbetween-x86.zip",
   "sources": [
     "stylos/rotation-scale-inbetween/plugin-page.c"

@@ -3,5 +3,6 @@
   "host": "stylos-2.6.0-x86",
   "id": "crossover-shortcuts",
   "name": "CrossOver 工具快捷键",
-  "version": "0.2.2"
+  "version": "0.2.3",
+  "tags": ["crossover"]
 }

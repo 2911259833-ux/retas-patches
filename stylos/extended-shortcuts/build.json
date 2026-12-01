@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Extended-Shortcuts-x86.zip",
   "layoutBuilder": "build_layout.py"
 }

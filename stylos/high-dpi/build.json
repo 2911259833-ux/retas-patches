@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-High-DPI-x86.zip",
   "imageBuilder": "build_image.py"
 }

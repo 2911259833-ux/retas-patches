@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Hover-Plane-Picker-x86.zip",
   "sources": [
     "stylos/hover-plane-picker/plane_picker.c"

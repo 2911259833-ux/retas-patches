@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Ridiculous-Inbetweener-x86.zip",
   "sources": [
     "stylos/ridiculous-inbetweener/sparks.c",

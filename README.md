@@ -4,9 +4,11 @@ Stylos 插件管理器支持 RETAS STUDIO Stylos 2.6.0（Windows x86），也能
 
 ## 安装插件
 
-1. 在 GitHub 最新发行页的 **Assets** 中下载 `Stylos-Plugin-Manager-x86.zip` 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
+1. 在 GitHub 最新发行页的 **Assets** 中下载 `Stylos-Plugin-Manager-x86-0.4.3.zip` 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
 2. 首次安装前，先启动一次 Stylos，保存画稿并退出。运行解压后的 `StylosPluginManager.exe`，选择平时使用的 `Stylos.exe`。
 3. 点击 **从安装包安装…**，可一次选择多个插件 ZIP。点击 **应用更改**，完成后再启动 Stylos。
+
+管理器 0.4.1 起可直接导入整个分发包或完整包，例如 `Stylos-Distribution-0.4.2.zip` 和 `Stylos-All-0.4.2.zip`。其中的功能插件统一加入待应用列表，随附的管理器、DevKit、许可证和使用手册会自动跳过。
 
 2.6.0 可以从 Stylos 的 **编辑 → 设置 → 插件管理器…** 查看组件。导入同一插件的新版本即可更新。停用会保留安装包，方便以后重新启用。[插件安装手册](docs/manuals/README.md#安装和停用) · [管理器备份与恢复说明](plugin-manager/README.md)
 
@@ -37,7 +39,29 @@ cmake -S . -B build-latest -DSTYLOS_HOST_DIR=D:/refs -DRETAS_BUILD_LATEST=ON
 cmake --build build-latest --target packages
 ```
 
-直接运行 Python 脚本也遵循相同布局。例如 `python tools/build_plugins.py --only hover-plane-picker` 生成版本归档，加 `--latest` 写入公共目录。插件、管理器和 DevKit 的构建脚本都接受 `--out <目录>` 指定精确输出位置。
+Python 构建入口按清单 ID 选包。`--PACKAGE` 可列出一个或多个 ID，支持 `plugin-manager`、`retas-devkit` 及两个 CrossOver 包。省略时构建全部。指定包时只构建所列包；安装时仍按插件清单检查依赖。`--OUTDIR` 将 ZIP 直接写入指定目录；省略时使用按组件、版本归档的默认位置。仍可使用 `--only`、`--out` 或 `--latest`。
+
+```powershell
+python tools/build_plugins.py --PACKAGE modifier-manager brush-resize hold-rotate-eraser --OUTDIR D:/release/stylos
+python tools/build_plugins.py --PACKAGE retas-devkit
+python tools/build_plugins.py --PACKAGE ALL --refs D:/refs
+python tools/build_plugins.py --PACKAGELIST distribute.txt --OUTDIR D:/release/distribution --refs D:/refs
+python tools/build_plugins.py --refs D:/refs
+```
+
+组件 ZIP 的命名为 `名称-组件版本.zip`，默认归档、`--OUTDIR` 和 `--latest` 均采用此规则。合集使用独立指定的发行版本。下面的命令将已构建目录中的分发组件组合为 `Stylos-Distribution-0.4.2.zip`，并保留手册。
+
+```powershell
+python tools/package_bundle.py D:/release/distribution Stylos-Distribution 0.4.2 --PACKAGELIST distribute.txt --MANUAL --OUTDIR D:/release
+```
+
+`--OUTDIR` 会为输出目录生成分发 README，并附上项目许可证、贡献指南和贡献者名单。README 链接到目录中实际存在的组件 ZIP。加 `--MANUAL` 可将本次构建的组件手册及索引直接写入 `manuals/`；归档整个输出目录即可保留这个结构。已随包提供的文档优先使用相对链接，源码参考链接指向项目仓库。CMake 对应开关为 `-DMANUAL=ON`。不指定输出目录时，`--MANUAL` 会在各组件原有的版本输出目录内生成手册。
+
+插件构建配方必须声明自身许可证。例如在 `stylos/brush-resize/build.json` 中写 `"licenseFile": "../../LICENSE"`，或用 `licenseText` 直接提供正文。打包器将其写入组件 ZIP 根目录的 `LICENSE`，`notices` 列出的第三方声明单独保留。
+
+CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -B build -D"PACKAGE=modifier-manager;brush-resize" -DOUTDIR=D:/release/stylos`，然后运行 `cmake --build build --target packages`。
+
+`--PACKAGELIST` 接受一个或多个 UTF-8 列表文件，也可以重复传入。每行写 `包ID : on` 或 `包ID : off`，支持空行和 `#` 注释。使用列表时从空集合开始，后读的条目覆盖前面的同名条目；同时传入的 `--PACKAGE` 会在最后追加，`--PACKAGE ALL` 总是选中全部。CMake 对应参数为 `-D"PACKAGELIST=distribute.txt;local.txt"`。示例 [distribute.txt](distribute.txt) 仅在显式指定时采用，默认分发清单排除两个 CrossOver 包、高 DPI、Windows Ink 和原生数位板坐标修正。
 
 ## Stylos 2.6.0 · Windows x86
 
@@ -45,22 +69,24 @@ cmake --build build-latest --target packages
 
 | 插件 | 源码 | 组件包 |
 |---|---|---|
-| 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86.zip` |
-| 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86.zip` |
-| 同时启动多个窗口 | [multiple-instances](stylos/multiple-instances/) | `Stylos-Multiple-Instances-x86.zip` |
-| 快速导航 | [fast-navigation](better-canvas/fast-navigation/) | `Stylos-Fast-Navigation-x86.zip` |
-| 按屏幕轴水平或垂直翻转画布 | [canvas-flip](better-canvas/canvas-flip/) | `Stylos-Canvas-Flip-x86.zip` |
-| 旋转快捷键与预览器登记 | [rotation-shortcuts](better-canvas/rotation-shortcuts/) | `Stylos-Rotation-Shortcuts-x86.zip` |
-| 按住旋转画布与 Wacom 临时橡皮 | [hold-rotate-eraser](better-canvas/hold-rotate-eraser/) | `Stylos-Hold-Rotate-Eraser-x86.zip` |
-| 鼠标指针中心滚轮缩放 | [mousewheel-zoom](better-canvas/zoom/mousewheel-zoom/) | `Stylos-Mousewheel-Zoom-x86.zip` |
-| 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86.zip` |
-| 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86.zip` |
-| 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86.zip` |
-| 摄影表运动检查、后台预渲染与缓存 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86.zip` |
-| 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86.zip` |
-| Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86.zip` |
-| 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86.zip` |
-| Ridiculous Inbetweener（神经病中割） | [ridiculous-inbetweener](stylos/ridiculous-inbetweener/) | `Ridiculous-Inbetweener-x86.zip` |
+| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.1.0.zip` |
+| 拖拽调整笔刷大小 | [brush-resize](stylos/brush-resize/) | `Stylos-Brush-Resize-x86-1.1.0.zip` |
+| 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.0.0.zip` |
+| 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86-1.0.0.zip` |
+| 同时启动多个窗口 | [multiple-instances](stylos/multiple-instances/) | `Stylos-Multiple-Instances-x86-1.0.0.zip` |
+| 快速导航 | [fast-navigation](better-canvas/fast-navigation/) | `Stylos-Fast-Navigation-x86-0.2.0.zip` |
+| 按屏幕轴水平或垂直翻转画布 | [canvas-flip](better-canvas/canvas-flip/) | `Stylos-Canvas-Flip-x86-0.1.0.zip` |
+| 旋转快捷键与预览器登记 | [rotation-shortcuts](better-canvas/rotation-shortcuts/) | `Stylos-Rotation-Shortcuts-x86-0.3.3.zip` |
+| 按住旋转画布与 Wacom 临时橡皮 | [hold-rotate-eraser](better-canvas/hold-rotate-eraser/) | `Stylos-Hold-Rotate-Eraser-x86-0.6.1.zip` |
+| 鼠标指针中心滚轮缩放 | [mousewheel-zoom](better-canvas/zoom/mousewheel-zoom/) | `Stylos-Mousewheel-Zoom-x86-0.2.0.zip` |
+| 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86-0.2.0.zip` |
+| 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.2.zip` |
+| 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
+| 摄影表运动检查、后台预渲染与缓存 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.2.6.zip` |
+| 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86-0.2.0.zip` |
+| Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86-0.2.0.zip` |
+| 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |
+| Ridiculous Inbetweener（神经病中割） | [ridiculous-inbetweener](stylos/ridiculous-inbetweener/) | `Ridiculous-Inbetweener-x86-1.0.0.zip` |
 
 **环境设置 → 插件** 保留原有插件分类。启用相应组件后，可在相应子项调整画布显示、快速导航、中割对位和动检预渲染。
 

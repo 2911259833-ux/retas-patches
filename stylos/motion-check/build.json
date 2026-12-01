@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Motion-Check-x86.zip",
   "sources": ["stylos/motion-check/plugin-page.c"],
   "resource": "stylos/motion-check/Pages.rc",

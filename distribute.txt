@@ -1,0 +1,26 @@
+# 显式传入 --PACKAGELIST distribute.txt 时采用此分发配置。
+plugin-manager : on
+retas-devkit : on
+
+modifier-manager : on
+brush-resize : on
+hold-rotate-eraser : on
+rotation-shortcuts : on
+hover-plane-picker : on
+shortcut-backup : on
+extended-shortcuts : on
+multiple-instances : on
+stylos-sparks : on
+
+anti-alias : on
+canvas-flip : on
+fast-navigation : on
+inbetween : on
+motion-check : on
+mousewheel-zoom : on
+
+crossover-pressure : off
+crossover-shortcuts : off
+high-dpi : off
+windows-ink : off
+tablet-native : off

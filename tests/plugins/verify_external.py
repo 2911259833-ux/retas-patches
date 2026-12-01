@@ -50,7 +50,8 @@ def verify(args):
     archive=work/(manifest["id"]+".zip")
     sys.path.insert(0,str(sdk))
     from pack import pack
-    pack(stage,archive)
+    (stage/"LICENSE").write_bytes((sdk/"LICENSE").read_bytes())
+    archive=pack(stage,archive) or archive
     def cli(*params):
         return subprocess.run([mgr,params[0],root,*params[1:]],env={**os.environ,**env},check=True,capture_output=True).stdout
     assert manifest["id"].encode() not in cli("--list")

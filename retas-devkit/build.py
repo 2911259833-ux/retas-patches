@@ -1,12 +1,14 @@
 """Export the standalone plugin-author SDK."""
 import argparse
+import json
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from pack import archive
+from pack import archive, versioned_name
 from release_output import add_output_options, output_directory, write_archive
+from release_docs import publish_documents
 
-VERSION = "0.3.2"
+VERSION = "0.4.3"
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
@@ -14,10 +16,14 @@ if __name__=="__main__":
     args=cli.parse_args()
     sdk=Path(__file__).resolve().parent
     files={name:(sdk/name).read_bytes() for name in
-           ("plugin.h","retas.h","module.def","pack.py","delta.py","PatchMap.cs","ShortcutBinding.cs","ImageIdentity.cs","image_catalog.py","host260.json","entries.json","retas_client.py","README.md")}
+           ("plugin.h","modifiers.h","retas.h","module.def","pack.py","delta.py","PatchMap.cs","ShortcutBinding.cs","ImageIdentity.cs","image_catalog.py","host260.json","entries.json","retas_client.py","README.md")}
     for p in (sdk/"examples").rglob("*"):
-        if p.is_file() and p.suffix in (".c",".json"):files[p.relative_to(sdk).as_posix()]=p.read_bytes()
+        if p.is_file() and (p.suffix in (".c",".json") or p.name=="contributor"):
+            files[p.relative_to(sdk).as_posix()]=p.read_bytes()
     files["LICENSE"]=(sdk.parent/"LICENSE").read_bytes()
+    files["sdk.json"]=json.dumps({"version":VERSION}).encode()
     out = output_directory(args, "retas-devkit", VERSION)
-    name = "Retas-DevKit.zip" if args.latest else f"Retas-DevKit-{VERSION}.zip"
+    name = versioned_name("Retas-DevKit.zip",VERSION)
     write_archive(out/name, archive(files))
+    if args.manual or args.out is not None:
+        publish_documents(out, overview=args.out is not None, manuals=["retas-devkit"] if args.manual else ())
