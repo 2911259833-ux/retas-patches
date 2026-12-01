@@ -1,0 +1,12 @@
+{
+  "package": "Stylos-Hover-Plane-Picker-x86.zip",
+  "sources": [
+    "stylos/hover-plane-picker/plane_picker.c"
+  ],
+  "defines": [
+    "WINVER=0x0a00"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}
