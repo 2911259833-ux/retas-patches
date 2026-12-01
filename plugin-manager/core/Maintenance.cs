@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 internal sealed class UpdateManifest {
@@ -17,6 +18,8 @@ internal sealed class Candidate {
     public string version;
     public byte[] executable;
 }
+internal sealed class ReleaseAssets { public ReleaseAsset[] assets {get;set;} public string tag_name {get;set;} }
+internal sealed class ReleaseAsset { public string name {get;set;} }
 
 internal sealed partial class Engine {
     const string ManagerName="StylosPluginManager.exe";
@@ -28,13 +31,42 @@ internal sealed partial class Engine {
             throw new IOException("无法验证本目录中的管理器，请先用发行包完成安装。");
         return hash;
     }
-    public string FetchLatest(){
-        OwnedManager();
-        const string url="https://github.com/kevin-zf1123/retas-patches/releases/latest/download/Stylos-Plugin-Manager-x86.zip";
-        ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
+    static HttpWebRequest UpdateRequest(string url){
         var request=(HttpWebRequest)WebRequest.Create(url);
         request.UserAgent="Stylos-Plugin-Manager/"+Engine.Version;
         request.Timeout=15000;request.ReadWriteTimeout=15000;
+        return request;
+    }
+    internal static string ManagerAsset(IEnumerable<string> names){
+        string selected=null;System.Version highest=null;
+        foreach(var name in names){
+            if(name=="Stylos-Plugin-Manager-x86.zip" && selected==null)selected=name;
+            var match=Regex.Match(name??"",@"\AStylos-Plugin-Manager-x86-([0-9]+\.[0-9]+\.[0-9]+)\.zip\z");
+            System.Version version;
+            if(match.Success && System.Version.TryParse(match.Groups[1].Value,out version) &&
+                (highest==null || version>highest)){selected=name;highest=version;}
+        }
+        if(selected==null)throw new IOException("最新发行页尚未提供管理器 ZIP，可选择本地更新包。");
+        return selected;
+    }
+    static string LatestManagerUrl(){
+        const string repository="kevin-zf1123/retas-patches";
+        var request=UpdateRequest("https://api.github.com/repos/"+repository+"/releases/latest");
+        using(var response=request.GetResponse())using(var stream=response.GetResponseStream())
+        using(var reader=new BinaryReader(stream)){
+            const int limit=4*1024*1024;
+            byte[] json=reader.ReadBytes(limit+1);
+            if(json.Length>limit)throw new IOException("发行清单过大。");
+            var release=Json.Deserialize<ReleaseAssets>(Encoding.UTF8.GetString(json));
+            if(release==null || String.IsNullOrWhiteSpace(release.tag_name))throw new IOException("发行清单缺少版本标签。");
+            var name=ManagerAsset((release.assets??new ReleaseAsset[0]).Where(a=>a!=null).Select(a=>a.name));
+            return "https://github.com/"+repository+"/releases/download/"+Uri.EscapeDataString(release.tag_name)+"/"+name;
+        }
+    }
+    public string FetchLatest(){
+        OwnedManager();
+        ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
+        var request=UpdateRequest(LatestManagerUrl());
         string temp=Path.Combine(Path.GetTempPath(),"stylos-update-"+Guid.NewGuid().ToString("N")+".zip");
         try{
             using(var response=request.GetResponse())using(var input=response.GetResponseStream())

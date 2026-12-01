@@ -12,7 +12,8 @@ internal sealed class Shortcut {public string command,candidates;public int modi
 internal sealed class Plugin {
     public int schema, order, legacyPage;
     public string id,name,version,host,module,settings,exclusive,managerFeature;
-    public string[] files,assets,conflicts,compatibleHosts;
+    public string author;
+    public string[] files,assets,conflicts,compatibleHosts,tags,authors;
     public Dependency[] requires;
     public Shortcut[] shortcuts;
     [ScriptIgnore] public string hash;
@@ -39,34 +40,77 @@ internal sealed class Selection {
     public string Label(Plugin p){return plugins.ContainsKey(p.id)?plugins[p.id].version:"—";}
 }
 internal static class Packages {
+    internal static string[] Labels(string[] values,string field){
+        var labels=(values??new string[0]).Select(s=>(s??"").Trim()).ToArray();
+        if(labels.Any(s=>s.Length==0 || s.Length>120 || s.Any(Char.IsControl)))
+            throw new InvalidDataException("无效的插件"+field+"。");
+        return labels.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
     internal static PackageSelection FromFiles(string[] paths,bool allowManagerUpdate){
         var result=new PackageSelection();
+        long retained=0;
         foreach(string path in paths){
             string name=Path.GetFileName(path);
+            if((File.Exists(path) && (name.EndsWith(".md",StringComparison.OrdinalIgnoreCase) ||
+                Regex.IsMatch(name,@"^(LICENSE|LICENCE|COPYING|NOTICE)([.-].*)?$",RegexOptions.IgnoreCase) &&
+                !name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))) ||
+                (Directory.Exists(path) && name.Equals("manuals",StringComparison.OrdinalIgnoreCase))){
+                result.skipped.Add(name+"（文档）");continue;
+            }
             try{
-                if(new FileInfo(path).Length>64*1024*1024)throw new InvalidDataException("插件包过大。");
-                byte[] bytes=File.ReadAllBytes(path);
-                using(var stream=new MemoryStream(bytes))using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
-                    if(zip.GetEntry("plugin.json")==null){
-                        if(zip.GetEntry("update.json")!=null && zip.GetEntry("StylosPluginManager.exe")!=null){
-                            if(allowManagerUpdate && paths.Length==1)result.managerUpdate=path;
-                            else result.skipped.Add(name+"（管理器）");
-                            continue;
-                        }
-                        if(zip.GetEntry("plugin.h")!=null && zip.GetEntry("retas.h")!=null && zip.GetEntry("pack.py")!=null){
-                            result.skipped.Add(name+"（开发工具包）");
-                            continue;
-                        }
-                        if(zip.Entries.Count>0 && zip.Entries.All(e=>e.FullName.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)))
-                            throw new InvalidDataException("这是合集。请解压，再选择其中的功能插件 ZIP。");
-                    }
+                using(var file=File.OpenRead(path)){
+                    if(file.Length>256L*1024*1024)throw new InvalidDataException("合集文件过大。");
+                    ReadSelection(result,file,name,null,allowManagerUpdate && paths.Length==1?path:null,ref retained);
                 }
-                result.plugins.Add(Open(bytes));
             }catch(InvalidDataException e){throw new InvalidDataException(name+"："+e.Message,e);}
         }
         if(paths.Length!=0 && result.plugins.Count==0 && result.managerUpdate==null)
             throw new InvalidDataException(result.Notice+"请选择要安装的功能插件 ZIP。");
         return result;
+    }
+    static void ReadSelection(PackageSelection result,Stream stream,string name,byte[] original,string updatePath,ref long retained){
+        using(var zip=new ZipArchive(stream,ZipArchiveMode.Read,true)){
+            if(zip.Entries.Count>4096)throw new InvalidDataException("ZIP 条目过多。");
+            if(zip.Entries.Any(e=>String.Equals(e.FullName,"plugin.json",StringComparison.OrdinalIgnoreCase))){
+                if(stream.Length>64L*1024*1024)throw new InvalidDataException("插件包过大。");
+                long size=stream.Length+zip.Entries.Sum(e=>e.Length);
+                if(size>384L*1024*1024-retained)throw new InvalidDataException("一次导入的插件解包总量过大。");
+                if(original==null){
+                    stream.Position=0;
+                    using(var reader=new BinaryReader(stream,Encoding.UTF8,true))original=reader.ReadBytes((int)stream.Length);
+                }
+                var plugin=Open(original);
+                var previous=result.plugins.FirstOrDefault(p=>p.id==plugin.id);
+                if(previous==null){result.plugins.Add(plugin);retained+=size;}
+                else if(previous.hash!=plugin.hash)throw new InvalidDataException("同一批次含有不同的同 ID 插件："+plugin.id);
+                return;
+            }
+            if(zip.GetEntry("update.json")!=null && zip.GetEntry("StylosPluginManager.exe")!=null){
+                if(updatePath!=null)result.managerUpdate=updatePath;
+                else result.skipped.Add(name+"（管理器）");
+                return;
+            }
+            if(zip.GetEntry("plugin.h")!=null && zip.GetEntry("retas.h")!=null && zip.GetEntry("pack.py")!=null){
+                result.skipped.Add(name+"（开发工具包）");return;
+            }
+            if(zip.GetEntry("backup.json")!=null)throw new InvalidDataException("请使用「恢复备份」导入插件备份。");
+            if(original==null){
+                var children=zip.Entries.Where(e=>e.FullName.EndsWith(".zip",StringComparison.OrdinalIgnoreCase) &&
+                    !e.FullName.Split('/').Contains("manuals",StringComparer.OrdinalIgnoreCase)).ToArray();
+                if(children.Length>0){
+                    if(children.Sum(e=>e.Length)>256L*1024*1024)throw new InvalidDataException("合集里的组件总量过大。");
+                    foreach(var entry in children){
+                        try{
+                            var bytes=Member(entry,64*1024*1024);
+                            using(var child=new MemoryStream(bytes))
+                                ReadSelection(result,child,entry.FullName,bytes,null,ref retained);
+                        }catch(InvalidDataException e){throw new InvalidDataException(entry.FullName+"："+e.Message,e);}
+                    }
+                    return;
+                }
+            }
+            throw new InvalidDataException("缺少 plugin.json 或可导入的组件 ZIP。");
+        }
     }
     internal static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=32*1024*1024};
     internal static string Hash(byte[] b){if(b==null)return "-";using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(b)).Replace("-","").ToLowerInvariant();}
@@ -136,6 +180,8 @@ internal static class Packages {
         if(p.compatibleHosts!=null && (p.schema<4 || p.compatibleHosts.Any(h=>h!="stylos-2.5.8-x86" && h!="stylos-2.6.0-x86")))
             throw new InvalidDataException("兼容宿主声明无效。");
         Dependencies.CheckManifest(p);
+        p.tags=Labels(p.tags,"标签");
+        p.authors=Labels((p.authors??new string[0]).Concat(p.author==null?new string[0]:new[]{p.author}).ToArray(),"作者");
         if(p.module!=null){
             byte[] dll;
             if(!members.TryGetValue(p.module,out dll) || !Leaf(p.module) || !p.module.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))

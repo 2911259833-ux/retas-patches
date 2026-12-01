@@ -14,6 +14,9 @@ internal sealed class ManagerWindow:Form {
     readonly Button enable=new Button(),remove=new Button(),settings=new Button(),apply=new Button();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
     readonly Button backupKeys=new Button();
+    PluginFilter filter=new PluginFilter();
+    readonly Button clearFilter=new Button();
+    readonly Label filterCount=new Label{AutoSize=true,Margin=new Padding(6,7,0,0)};
     bool waiting,bridgeUpdate;
     [DllImport("user32",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string message);
     [DllImport("user32")]static extern IntPtr SendMessageTimeout(IntPtr w,uint m,IntPtr op,IntPtr arg,uint flags,uint timeout,out IntPtr result);
@@ -21,15 +24,26 @@ internal sealed class ManagerWindow:Form {
         engine=e;saved=e.Read();draft=saved.Duplicate();
         bridgeUpdate=e.BridgeUpdatePending();
         if(bridgeUpdate && !e.Running()){e.UpgradeBridge();bridgeUpdate=false;saved=e.Read();draft=saved.Duplicate();}
-        Text="Stylos 插件管理器 "+Engine.Version;StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(660,450);ClientSize=new Size(735,465);
+        Text="Stylos 插件管理器 "+Engine.Version;StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(690,450);ClientSize=new Size(900,495);
         Font=new Font("Microsoft YaHei UI",9);AutoScaleMode=AutoScaleMode.Dpi;
-        var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=5};
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=6};
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));Controls.Add(root);
         var dir=new Label{Text=e.Dir,AutoEllipsis=true,Dock=DockStyle.Fill,AutoSize=true,Padding=new Padding(0,0,0,5)};root.Controls.Add(dir,0,0);
         list.View=View.Details;list.FullRowSelect=true;list.HideSelection=false;list.MultiSelect=false;list.Dock=DockStyle.Fill;
-        list.Columns.Add("插件",270);list.Columns.Add("版本",110);list.Columns.Add("状态",108);list.Columns.Add("待应用",120);
-        root.Controls.Add(list,0,1);
+        var filters=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
+        root.Controls.Add(filters,0,1);
+        Button(filters,new Button(),"筛选…",delegate{
+            using(var dialog=new PluginFilterWindow(Catalog(),filter)){
+                if(dialog.ShowDialog(this)==DialogResult.OK){filter=dialog.Result;RefreshRows();}
+            }
+        });
+        Button(filters,clearFilter,"清除筛选",delegate{filter=new PluginFilter();RefreshRows();});
+        filters.Controls.Add(filterCount);
+        list.Columns.Add("插件",236);list.Columns.Add("版本",80);list.Columns.Add("状态",75);list.Columns.Add("待应用",93);
+        list.Columns.Add("标签",165);list.Columns.Add("作者",151);
+        root.Controls.Add(list,0,2);
         var rowMenu=new ContextMenuStrip();
         rowMenu.Items.Add("备份此插件…",null,(s,a)=>Guard(delegate{
             RequireSaved();var p=Selected();
@@ -38,9 +52,9 @@ internal sealed class ManagerWindow:Form {
         }));
         rowMenu.Opening+=(s,a)=>{var p=Selected();a.Cancel=p==null || !saved.plugins.ContainsKey(p.id);};
         list.ContextMenuStrip=rowMenu;
-        var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};root.Controls.Add(bar,0,2);
+        var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};root.Controls.Add(bar,0,3);
         var add=new Button();Button(bar,add,"从安装包安装…",delegate{
-            using(var f=new OpenFileDialog{Filter="Stylos 组件 ZIP|*.zip",Multiselect=true,Title="选择组件安装包"}){
+            using(var f=new OpenFileDialog{Filter="Stylos 插件或合集 ZIP|*.zip",Multiselect=true,Title="选择插件安装包或分发合集"}){
                 if(f.ShowDialog(this)!=DialogResult.OK)return;
                 var input=Packages.FromFiles(f.FileNames,true);
                 if(input.managerUpdate!=null){ConfirmUpdate(input.managerUpdate);return;}
@@ -53,8 +67,8 @@ internal sealed class ManagerWindow:Form {
         Button(bar,remove,"卸载",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,"uninstall");RefreshRows();}});
         Button(bar,settings,"打开设置",OpenSettings);
         Button(bar,apply,"应用更改",delegate{if(waiting){waiting=false;timer.Stop();RefreshRows();return;}if(e.Running()){waiting=true;timer.Start();RefreshRows();}else Commit();});
-        status.AutoSize=true;status.Dock=DockStyle.Fill;status.Padding=new Padding(2,4,0,0);root.Controls.Add(status,0,4);
-        var maintenance=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};root.Controls.Add(maintenance,0,3);
+        status.AutoSize=true;status.Dock=DockStyle.Fill;status.Padding=new Padding(2,4,0,0);root.Controls.Add(status,0,5);
+        var maintenance=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};root.Controls.Add(maintenance,0,4);
         Button(maintenance,new Button(),"在线检查更新…",CheckOnline);
         Button(maintenance,new Button(),"从包更新管理器…",delegate{Maintenance(false);});
         Button(maintenance,new Button(),"备份全部插件…",delegate{
@@ -113,10 +127,15 @@ internal sealed class ManagerWindow:Form {
     Plugin Selected(){return list.SelectedItems.Count==0?null:(Plugin)list.SelectedItems[0].Tag;}
     static string State(Selection s,Plugin p){return s.enabled.Contains(p.id)?"已启用":s.plugins.ContainsKey(p.id)?"已停用":"未安装";}
     bool Dirty(){return bridgeUpdate || !saved.Same(draft);}
+    Plugin[] Catalog(){return draft.plugins.Values.Concat(saved.plugins.Values.Where(p=>!draft.plugins.ContainsKey(p.id))).OrderBy(p=>p.name).ToArray();}
     void RefreshRows(){
         var selected=Selected();list.BeginUpdate();list.Items.Clear();
-        foreach(var p in draft.plugins.Values.Concat(saved.plugins.Values.Where(p=>!draft.plugins.ContainsKey(p.id))).OrderBy(p=>p.name)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
-            item.SubItems.Add(draft.Label(p)!=saved.Label(p) && draft.plugins.ContainsKey(p.id) ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);list.Items.Add(item);if(selected!=null && selected.id==p.id)item.Selected=true;}
+        var catalog=Catalog();
+        foreach(var p in catalog.Where(filter.Matches)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
+            item.SubItems.Add(draft.Label(p)!=saved.Label(p) && draft.plugins.ContainsKey(p.id) ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);
+            item.SubItems.Add(String.Join("、",p.tags??new string[0]));item.SubItems.Add(String.Join("、",p.authors??new string[0]));
+            list.Items.Add(item);if(selected!=null && selected.id==p.id)item.Selected=true;}
+        clearFilter.Enabled=filter.Active;filterCount.Text=filter.Active?"显示 "+list.Items.Count+" / "+catalog.Length+" 个插件":"";
         list.EndUpdate();UpdateActions();
     }
     void UpdateActions(){
