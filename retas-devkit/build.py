@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from pack import archive
 from release_output import add_output_options, output_directory, write_archive
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
