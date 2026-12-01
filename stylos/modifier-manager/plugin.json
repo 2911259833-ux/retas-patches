@@ -1,0 +1,6 @@
+{
+  "schema": 4, "host": "stylos-2.6.0-x86", "id": "modifier-manager",
+  "name": "修饰键管理器", "version": "1.1.0", "module": "module.dll",
+  "settings": "修饰键管理器",
+  "tags": ["修饰键", "快捷键"]
+}

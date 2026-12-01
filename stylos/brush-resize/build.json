@@ -1,0 +1,6 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Brush-Resize-x86.zip",
+  "resource": "stylos/brush-resize/preferences.rc",
+  "sources": ["stylos/brush-resize/brush.c"]
+}

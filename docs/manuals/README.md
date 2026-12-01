@@ -4,6 +4,8 @@
 
 | 要完成的工作 | 使用手册 |
 |---|---|
+| 按当前工具和图层设置修饰键、备份设置 | [修饰键管理器](../../stylos/modifier-manager/README.md) |
+| 按住组合键拖拽调整笔刷或橡皮大小 | [拖拽调整笔刷大小](../../stylos/brush-resize/README.md) |
 | 管理带日期的快捷键备份，导入、恢复键位 | [快捷键备份](../../stylos/shortcut-backup/) |
 | 为命令单独分配方括号等标点键 | [扩展单键快捷键](../../stylos/extended-shortcuts/) |
 | 同时启动多个 Stylos 窗口 | [允许多开](../../stylos/multiple-instances/) |

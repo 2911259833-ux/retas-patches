@@ -1,0 +1,7 @@
+{
+  "schema": 4, "host": "stylos-2.6.0-x86", "id": "brush-resize",
+  "name": "拖拽调整笔刷大小", "version": "1.1.0", "module": "module.dll",
+  "settings": "拖拽调整笔刷大小",
+  "tags": ["修饰键"],
+  "requires": [{"id":"modifier-manager","ranges":[{"minimum":"1.1.0","maximum":"2.0"}]}]
+}

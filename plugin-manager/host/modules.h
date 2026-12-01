@@ -9,3 +9,4 @@ typedef struct LoadedPlugin {
 } LoadedPlugin;
 extern LoadedPlugin *modules;
 void LoadModules(void);
+BOOL SpaceModifierEnabled(void);

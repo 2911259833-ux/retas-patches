@@ -12,6 +12,20 @@
 !/.github/pull_request_template.md
 
 !/stylos/shortcut-backup/
+!/stylos/modifier-manager/
+!/stylos/modifier-manager/*.[ch]
+!/stylos/modifier-manager/*.inc
+!/stylos/modifier-manager/*.rc
+!/stylos/modifier-manager/plugin.json
+!/stylos/modifier-manager/build.json
+!/stylos/modifier-manager/README.md
+!/stylos/brush-resize/
+!/stylos/brush-resize/*.[ch]
+!/stylos/brush-resize/preferences.rc
+!/stylos/brush-resize/plugin.json
+!/stylos/brush-resize/build.json
+!/stylos/brush-resize/README.md
+!/retas-devkit/modifiers.h
 !/stylos/shortcut-backup/*.json
 !/stylos/shortcut-backup/README.md
 !/stylos/extended-shortcuts/
@@ -159,6 +173,8 @@
 !/tests/
 !/tests/plugins/
 !/tests/plugins/*.py
+!/tests/plugins/verify_modifiers.c
+!/tests/plugins/verify_brush_geometry.c
 !/retas-devkit/*.py
 !/retas-devkit/*.cs
 !/retas-devkit/*.h

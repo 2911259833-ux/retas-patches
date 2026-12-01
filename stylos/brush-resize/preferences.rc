@@ -1,0 +1,15 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "preferences.h"
+
+BrushSettingsPage DIALOGEX 0,0,260,138
+STYLE DS_CONTROL | DS_SETFONT | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+ GROUPBOX "大小预览与拖拽方式",205,6,5,244,100
+ CONTROL "固定圆心，在笔尖旁拖动圆周",TipMode,"Button",BS_AUTORADIOBUTTON|WS_GROUP|WS_TABSTOP,15,20,219,14
+ CONTROL "预览放在笔尖左侧",LeftSide,"Button",BS_AUTOCHECKBOX|WS_TABSTOP,30,39,201,13
+ CONTROL "放大小于 3 mm 的笔尖控制框",EnlargeTip,"Button",BS_AUTOCHECKBOX|WS_TABSTOP,30,56,203,13
+ CONTROL "在画布中心按距离等比缩放",CenterMode,"Button",BS_AUTORADIOBUTTON,15,79,223,14
+END

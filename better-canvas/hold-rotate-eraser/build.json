@@ -1,4 +1,5 @@
 {
+  "licenseFile": "../../LICENSE",
   "package": "Stylos-Hold-Rotate-Eraser-x86.zip",
   "sources": [
     "better-canvas/hold-rotate-eraser/HoldRotate.c",

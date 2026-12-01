@@ -11,6 +11,7 @@
 #include <wchar.h>
 
 #include "../../retas-devkit/plugin.h"
+#include "../../retas-devkit/modifiers.h"
 
 enum {
   TriggerOff = 0,
@@ -113,6 +114,8 @@ static UINT refresh_message;
 static DWORD trigger;
 static const RetasShortcuts* shared_keys;
 static const RetasShortcutsV2* checked_keys;
+static const RetasModifiers* modifier_manager;
+static RetasSpaceEnabled space_modifier;
 static BYTE *pending_rotation_view, *pending_rotate;
 static BOOL free_rotation;
 static HWND cursor_window;
@@ -192,7 +195,9 @@ static BOOL space_hand_enabled(void) {
 }
 
 static BOOL space_reserved(DWORD binding) {
-  return binding == chord(VK_SPACE, 0) && space_hand_enabled();
+  return chord_key(binding) == VK_SPACE &&
+         ((!space_modifier || space_modifier()) ||
+          (chord_modifiers(binding) == 0 && space_hand_enabled()));
 }
 
 static void load_trigger(void) {
@@ -246,6 +251,11 @@ static BOOL chord_down(void) {
 }
 
 static BOOL rotation_keys_down(BYTE* view) {
+  UINT mask = modifier_manager->pressed();
+  if (mask && modifier_manager->resolve(view, mask) == ModRotate)
+    return TRUE;
+  if (!chord_key(trigger) || space_reserved(trigger))
+    return FALSE;
   if (!chord_down())
     return FALSE;
   UINT key = chord_key(trigger);
@@ -348,7 +358,9 @@ static BYTE* effective_tool(BYTE* view, GetTool original, BYTE* manager,
     if (temporary_eraser(selected) &&
         (hold || (!key_down(VK_MENU) && !key_down(VK_SPACE))))
       return selected;
-    if (rotation_source(selected) && hold) {
+    BOOL eligible = selected && ((tool_id(selected) != Line && tool_id(selected) != Curve) ||
+                                 idle_shape(selected));
+    if (eligible && hold) {
       BYTE* tool = lookup(manager, Rotate);
       if (tool) {
         *rotating = TRUE;
@@ -587,7 +599,7 @@ static void __fastcall start_canvas_drag(BYTE* view, void* unused, BYTE* tool,
   BOOL previous = free_rotation;
   BOOL rotating = view == pending_rotation_view && tool == pending_rotate;
   HWND canvas = rotating || cursor_was_rotating ? canvas_window(view) : NULL;
-  free_rotation = rotating && (chord_modifiers(trigger) & ModShift);
+  free_rotation = rotating && (current_modifiers() & ModShift);
   pending_rotation_view = NULL;
   pending_rotate = NULL;
   if (rotating)
@@ -1335,11 +1347,12 @@ static BOOL install_hooks(void) {
 }
 
 static DWORD WINAPI read_rotation_key(void) {
-  return trigger & 0x7ff;
+  return chord_key(trigger) && !space_reserved(trigger) ? trigger & 0x7ff : 0;
 }
 static BOOL WINAPI valid_rotation_key(DWORD value) {
   DWORD saved = value ? ChordFlag | value : 0;
-  return valid_binding(saved) && !space_reserved(saved);
+  return (!value || chord_key(saved)) &&
+         valid_binding(saved) && !space_reserved(saved);
 }
 static BOOL WINAPI save_rotation_key(DWORD value) {
   return save_binding(watched_frame, (Language){.chinese = TRUE},
@@ -1351,6 +1364,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
       plugin->abi != RETAS_PLUGIN_ABI || plugin->size < sizeof(*plugin))
     return FALSE;
   image = (BYTE*)GetModuleHandleW(NULL);
+  modifier_manager = host->service(RETAS_MODIFIERS);
+  space_modifier = (RetasSpaceEnabled)host->service(RETAS_SPACE_MODIFIER);
+  if (!modifier_manager)
+    return FALSE;
   refresh_message =
       RegisterWindowMessageW(L"RETAS Stylos Hold Rotate Refresh Cursor");
   checked_keys = host->service(RETAS_SHORTCUT_SERVICE_V2);
@@ -1358,7 +1375,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
                              : host->service(RETAS_SHORTCUT_SERVICE);
   const RetasToolShortcut tool = {RotateMenuCommand, L"快速旋转",
                                   read_rotation_key, valid_rotation_key,
-                                  save_rotation_key, 256};
+                                  save_rotation_key, 0};
   if (shared_keys && !shared_keys->tool(&tool))
     return FALSE;
   if (!image || !refresh_message || !install_hooks())
@@ -1368,5 +1385,6 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
       SetWindowsHookExW(WH_GETMESSAGE, keyboard_hook, NULL,
                         GetCurrentThreadId()) != NULL;
   plugin->message = app_message;
+  modifier_manager->available(ModRotate);
   return TRUE;
 }

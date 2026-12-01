@@ -18,8 +18,10 @@ enum {
   Hint = 0x6d5,
   Mirror = 0x6ec1,
   CaptureKey = 0x6ec2,
-  Backup = 0x6ec3
+  Backup = 0x6ec3,
+  SpaceNotice = 0x6ec4
 };
+static const WCHAR space_notice[] = L"空格键已被注册为修饰键";
 static RetasToolShortcut tools[64];
 typedef BOOL(WINAPI* InvokeControl)(const MSG*);
 static InvokeControl controls[64];
@@ -86,7 +88,7 @@ BOOL DispatchShortcutControl(HWND frame, const MSG* m) {
 }
 
 typedef struct {
-  HWND page, list, mirror, input, original;
+  HWND page, list, mirror, input, original, blockedPage;
   BYTE* bindings;
   int selected;
   DWORD draft[64], initial[64], candidate;
@@ -138,6 +140,14 @@ static BOOL plugin_owner(Editor* e, UINT exclude, DWORD chord,
                          RetasKeyOwner* owner) {
   if (!chord)
     return FALSE;
+  if (LOBYTE(chord) == VK_SPACE && SpaceModifierEnabled()) {
+    if (owner) {
+      owner->kind = RETAS_KEY_PLUGIN;
+      owner->id = 0;
+      lstrcpynW(owner->label, space_notice, ARRAYSIZE(owner->label));
+    }
+    return TRUE;
+  }
   for (UINT i = 0; i < count; i++) {
     if (tools[i].command == exclude ||
         (e ? e->draft[i] : tools[i].read()) != chord)
@@ -309,7 +319,10 @@ static BOOL conflict(Editor* e, int selected, DWORD chord) {
 }
 static void conflict_text(WCHAR* text, RetasKeyStatus status,
                           const RetasKeyOwner* owner) {
-  if (status == RETAS_KEY_OCCUPIED)
+  if (status == RETAS_KEY_OCCUPIED && owner->kind == RETAS_KEY_PLUGIN &&
+      !owner->id)
+    lstrcpyW(text, space_notice);
+  else if (status == RETAS_KEY_OCCUPIED)
     wsprintfW(text, L"已分配给「%s」", owner->label);
   else
     lstrcpyW(text, status == RETAS_KEY_FREE ? L"" : L"快捷键设置暂不可用。");
@@ -352,7 +365,8 @@ static LRESULT CALLBACK capture(HWND w, UINT msg, WPARAM wp, LPARAM lp,
   }
   if (msg == WM_CONTEXTMENU) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, L"Ctrl + 空格");
+    AppendMenuW(menu, MF_STRING | (SpaceModifierEnabled() ? MF_GRAYED : 0), 1,
+                L"Ctrl + 空格");
     POINT pt;
     GetCursorPos(&pt);
     if (TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, w, NULL)) {
@@ -444,19 +458,45 @@ static BOOL native_plugin_conflict(HWND page, Editor* e, RetasKeyOwner* owner) {
 static void preview_native(HWND page, Editor* e) {
   RetasKeyOwner owner;
   WCHAR hint[160];
-  if (!native_plugin_conflict(page, e, &owner))
+  if (e->blockedPage == page)
+    lstrcpyW(hint, space_notice);
+  else if (native_plugin_conflict(page, e, &owner))
+    conflict_text(hint, RETAS_KEY_OCCUPIED, &owner);
+  else
     return;
-  conflict_text(hint, RETAS_KEY_OCCUPIED, &owner);
   SetDlgItemTextW(page, Hint, hint);
   ShowWindow(GetDlgItem(page, Hint), SW_SHOWNA);
   EnableWindow(GetDlgItem(page, Assign), FALSE);
+}
+static LRESULT CALLBACK native_recorder(HWND edit, UINT msg, WPARAM wp,
+                                        LPARAM lp, UINT_PTR id,
+                                        DWORD_PTR data) {
+  Editor* e = (Editor*)data;
+  if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+    e->blockedPage = NULL;
+    if (wp == VK_SPACE && SpaceModifierEnabled()) {
+      e->blockedPage = GetParent(edit);
+      preview_native(e->blockedPage, e);
+      return 0;
+    }
+  }
+  if ((msg == WM_CHAR || msg == WM_SYSCHAR) && wp == L' ' &&
+      e->blockedPage == GetParent(edit))
+    return 0;
+  if (msg == WM_NCDESTROY)
+    RemoveWindowSubclass(edit, native_recorder, id);
+  return DefSubclassProc(edit, msg, wp, lp);
 }
 static LRESULT CALLBACK native_page_proc(HWND page, UINT msg, WPARAM wp,
                                          LPARAM lp, UINT_PTR id,
                                          DWORD_PTR data) {
   Editor* e = (Editor*)data;
+  if (msg == WM_COMMAND && HIWORD(wp) == LBN_SELCHANGE &&
+      (LOWORD(wp) == Categories || LOWORD(wp) == Commands ||
+       LOWORD(wp) == Mirror))
+    e->blockedPage = NULL;
   if (msg == WM_COMMAND && LOWORD(wp) == Assign && HIWORD(wp) == BN_CLICKED &&
-      native_plugin_conflict(page, e, NULL)) {
+      (e->blockedPage == page || native_plugin_conflict(page, e, NULL))) {
     preview_native(page, e);
     return 0;
   }
@@ -573,6 +613,25 @@ void AttachShortcutTools(HWND dialog) {
     return;
   }
   active_editor = e;
+  if (SpaceModifierEnabled()) {
+    RECT ok;
+    GetWindowRect(GetDlgItem(dialog, IDOK), &ok);
+    MapWindowPoints(NULL, dialog, (POINT*)&ok, 2);
+    HWND cancel = GetDlgItem(dialog, IDCANCEL);
+    RECT cr;
+    GetWindowRect(cancel, &cr);
+    MapWindowPoints(NULL, dialog, (POINT*)&cr, 2);
+    int left = MulDiv(6, GetDialogBaseUnits() & 0xffff, 4);
+    int width = min(ok.left, cr.left) - 2 * left;
+    if (width > 0) {
+      HWND label = CreateWindowW(
+          L"Static", space_notice, WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, left,
+          ok.top, width, ok.bottom - ok.top, dialog, (HMENU)SpaceNotice,
+          GetModuleHandleW(NULL), NULL);
+      SendMessageW(label, WM_SETFONT, SendMessageW(original, WM_GETFONT, 0, 0),
+                   TRUE);
+    }
+  }
   for (UINT i = 0; i < count; i++)
     e->draft[i] = e->initial[i] = tools[i].read();
   for (UINT i = 0; i < count; i++)
@@ -594,8 +653,11 @@ void AttachShortcutTools(HWND dialog) {
     return;
   for (HWND child = NULL;
        (child = FindWindowExW(dialog, child, L"#32770", NULL)) != NULL;) {
-    if (GetDlgItem(child, NewKey) && GetDlgItem(child, Assign))
+    if (GetDlgItem(child, NewKey) && GetDlgItem(child, Assign)) {
       SetWindowSubclass(child, native_page_proc, Mirror, (DWORD_PTR)e);
+      SetWindowSubclass(GetDlgItem(child, NewKey), native_recorder, SpaceNotice,
+                        (DWORD_PTR)e);
+    }
   }
   e->mirror = overlay(page, list, L"ListBox",
                       WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, Mirror);

@@ -1,0 +1,7 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Modifier-Manager-x86.zip",
+  "sources": ["stylos/modifier-manager/manager.c"],
+  "resource": "stylos/modifier-manager/dialogs.rc",
+  "libraries": ["advapi32", "comdlg32", "shell32", "ole32"]
+}

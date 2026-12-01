@@ -3,6 +3,7 @@
 #include <wchar.h>
 #include <string.h>
 #include "modules.h"
+#include "../../retas-devkit/modifiers.h"
 
 LoadedPlugin *modules;
 BOOL shortcutBackupEnabled;
@@ -16,6 +17,10 @@ static Service *services;
 static void *WINAPI lookup(const char *name) {
     for(Service *s=services;s;s=s->next) if(!strcmp(name,s->name))return s->value;
     return NULL;
+}
+BOOL SpaceModifierEnabled(void) {
+    RetasSpaceEnabled enabled=(RetasSpaceEnabled)lookup(RETAS_SPACE_MODIFIER);
+    return enabled && enabled();
 }
 static BOOL WINAPI provide(const char *name,void *value) {
     if(!name || !value || strlen(name)>=128 || lookup(name))return FALSE;
