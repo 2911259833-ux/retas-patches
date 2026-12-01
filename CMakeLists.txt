@@ -4,7 +4,11 @@ find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 set(STYLOS_HOST_DIR "" CACHE PATH "Reference images named <variant>/<stage>.exe")
 set(RETAS_ZIG "zig" CACHE STRING "Zig 0.13 executable")
 set(RETAS_TCC "tcc" CACHE STRING "x86 Tiny C Compiler")
-set(destination "${CMAKE_CURRENT_SOURCE_DIR}/packages/0.2.2")
+option(RETAS_BUILD_LATEST "Build all components, including CrossOver, into packages/latest" OFF)
+set(output_mode)
+if(RETAS_BUILD_LATEST)
+    list(APPEND output_mode --latest)
+endif()
 set(extra)
 if(STYLOS_HOST_DIR)
     list(APPEND extra --refs "${STYLOS_HOST_DIR}")
@@ -20,10 +24,10 @@ foreach(recipe IN LISTS recipes)
     string(JSON id GET "${manifest}" id)
     add_custom_target("${id}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_plugins.py"
-                --only "${id}" --out "${destination}/plugins" --zig "${RETAS_ZIG}" --tcc "${RETAS_TCC}"
+                --only "${id}" ${output_mode} --zig "${RETAS_ZIG}" --tcc "${RETAS_TCC}"
                 --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --cmake "${CMAKE_COMMAND}" ${extra}
         VERBATIM)
-    if(NOT folder MATCHES "/cross-over-mac/")
+    if(RETAS_BUILD_LATEST OR NOT folder MATCHES "/cross-over-mac/")
         add_dependencies(components "${id}")
     endif()
 endforeach()
@@ -31,10 +35,10 @@ endforeach()
 add_custom_target(plugin-manager
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/plugin-manager/build.py"
             --base "${STYLOS_HOST_DIR}/chs/base.exe" --base "${STYLOS_HOST_DIR}/chs-laa/base.exe"
-            --zig "${RETAS_ZIG}" --out "${destination}"
+            --zig "${RETAS_ZIG}" ${output_mode}
     VERBATIM)
 add_custom_target(devkit
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/retas-devkit/build.py" --out "${destination}/devkit" VERBATIM)
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/retas-devkit/build.py" ${output_mode} VERBATIM)
 if(STYLOS_HOST_DIR)
     add_custom_target(packages ALL)
 else()

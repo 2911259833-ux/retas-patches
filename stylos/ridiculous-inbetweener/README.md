@@ -19,7 +19,7 @@
 在仓库根目录使用 Zig 0.13 构建。
 
 ```sh
-python3 tools/build_plugins.py --only stylos-sparks --out packages/0.2.2/plugins
+python3 tools/build_plugins.py --only stylos-sparks
 ```
 
 像素动画和 GravityBold8 字体由 John Watson 创作。仓库与构建包均附带 [MIT 许可证](assets/LICENSE-ridiculous-coding.txt)。[Ridiculous Coding 源码](https://github.com/jotson/ridiculous_coding/tree/6ead7f02e64e607cf91a770f46d5130b093f78ca/addons/ridiculous_coding)

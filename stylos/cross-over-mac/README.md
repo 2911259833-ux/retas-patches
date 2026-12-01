@@ -9,4 +9,4 @@
 
 管理器为两项修复分别分配 `.cxkeys` 和 `.cxpress` 节，可独立启停，也可与运动检查一起使用。启用后的实际地址记录在 Stylos 安装目录的 `.stylos-plugins/layout.json`。
 
-Windows 默认构建不包含这两个包。如需单独生成，使用 CMake 目标 `crossover-shortcuts` 或 `crossover-pressure`。
+默认的 Windows 版本归档不包含这两个包，完整 latest 构建包含两者。如需单独生成，使用 CMake 目标 `crossover-shortcuts` 或 `crossover-pressure`。

@@ -16,14 +16,14 @@
 
 在「编辑 → 环境设置 → 插件 → 悬停选色平面」中点击快捷键输入框，按单键或 Ctrl、Shift、Alt 与另一个键的组合，点「确定」保存。
 
-也可以打开「快捷键设置 → 其他 → 插件快捷键 → 悬停选色」，在「新分配」输入，点「分配」后再点「确定」。两个入口读取同一绑定。
+也可以打开「快捷键设置 → 工具 → 悬停选色」，在「新分配」输入，点「分配」后再点「确定」。两个入口读取同一绑定。使用管理器 0.3.1 和本插件 1.1.1 起，输入已被占用的键会显示对应的原生命令、工具或插件名称。在环境设置中点「确定」会保留有冲突的输入，换键或清空后可以保存。
 
 ## 构建与测试
 
 在仓库根目录运行。构建使用 Zig 0.13。
 
 ```sh
-python3 tools/build_plugins.py --only hover-plane-picker --out packages/0.2.2/plugins
+python3 tools/build_plugins.py --only hover-plane-picker
 cc -std=c11 -Wall -Wextra -Werror stylos/hover-plane-picker/plane_selection_test.c -o /tmp/hover-plane-picker-test
 /tmp/hover-plane-picker-test
 ```

@@ -4,10 +4,13 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from pack import archive
+from release_output import add_output_options, output_directory, write_archive
+
+VERSION = "0.3.1"
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--out",type=Path,required=True)
+    add_output_options(cli)
     args=cli.parse_args()
     sdk=Path(__file__).resolve().parent
     files={name:(sdk/name).read_bytes() for name in
@@ -15,5 +18,6 @@ if __name__=="__main__":
     for p in (sdk/"examples").rglob("*"):
         if p.is_file() and p.suffix in (".c",".json"):files[p.relative_to(sdk).as_posix()]=p.read_bytes()
     files["LICENSE"]=(sdk.parent/"LICENSE").read_bytes()
-    args.out.mkdir(parents=True,exist_ok=True)
-    (args.out/"Retas-DevKit-0.3.1.zip").write_bytes(archive(files))
+    out = output_directory(args, "retas-devkit", VERSION)
+    name = "Retas-DevKit.zip" if args.latest else f"Retas-DevKit-{VERSION}.zip"
+    write_archive(out/name, archive(files))

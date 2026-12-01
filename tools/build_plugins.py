@@ -15,6 +15,7 @@ SDK=ROOT/"retas-devkit"
 sys.path.insert(0,str(SDK))
 from delta import transition
 from pack import archive
+from release_output import add_output_options, output_directory, write_archive
 
 
 def build(manifest,args):
@@ -62,14 +63,14 @@ def build(manifest,args):
             members["layout.json"]=json.dumps(layout,separators=(",",":")).encode()
         for source in recipe.get("notices",[]):
             members[Path(source).name]=(folder/source).read_bytes()
-        args.out.mkdir(parents=True,exist_ok=True)
-        (args.out/recipe["package"]).write_bytes(archive(members))
+        out = output_directory(args, p["id"], p["version"])
+        write_archive(out / recipe["package"], archive(members))
         print(recipe["package"],flush=True)
 
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--out",type=Path,required=True)
+    add_output_options(cli)
     cli.add_argument("--refs",type=Path)
     cli.add_argument("--inbetween",type=Path,help=argparse.SUPPRESS)  # compatibility with older builds
     cli.add_argument("--zig",default="zig")
@@ -82,7 +83,7 @@ if __name__=="__main__":
     found=False
     for base in (ROOT/"better-canvas",ROOT/"stylos"):
         for m in sorted(base.rglob("plugin.json")):
-            if not args.only and "cross-over-mac" in m.parts:continue
+            if not args.latest and not args.only and "cross-over-mac" in m.parts:continue
             if (m.parent/"build.json").is_file() and (not args.only or json.loads(m.read_bytes())["id"]==args.only):
                 found=True;build(m,args)
     if not found:cli.error("Unknown component")

@@ -13,7 +13,10 @@ SDK = HERE.parent / "retas-devkit"
 sys.path.insert(0,str(SDK))
 from delta import transition
 from pack import archive
+from release_output import add_output_options, output_directory, write_archive
 from stylos260 import link_canvas, digest
+
+VERSION = "0.3.1"
 
 BASES = {"b39fd73bb4a186c1e57a5425e42004d0292c1a9699cb0fe1d87c99940170cc8d",
          "1671d29cd1ae996eadad6c77fe2efab9a2c691261b47354706dc3ee9be57ee97"}
@@ -47,7 +50,7 @@ def build(bases, zig, out):
         build_bridge(zig,dll)
         resources["bridge"]=dll.read_bytes()
         exe=work/"StylosPluginManager.exe"
-        version=work/"Version.cs";version.write_text('[assembly:System.Reflection.AssemblyFileVersion("0.3.1.0")]')
+        version=work/"Version.cs";version.write_text(f'[assembly:System.Reflection.AssemblyFileVersion("{VERSION}.0")]')
         args=[Path(os.environ["WINDIR"])/"Microsoft.NET/Framework/v4.0.30319/csc.exe","/nologo","/optimize+",
               "/platform:x86","/target:winexe","/out:"+str(exe)]
         for name in ["System.Windows.Forms","System.Drawing","System.Web.Extensions","System.IO.Compression"]:
@@ -55,8 +58,8 @@ def build(bases, zig, out):
         for name,data in resources.items():
             path=work/name;path.write_bytes(data);args.append("/resource:"+str(path)+","+name)
         subprocess.run([*args,*sorted((HERE/"core").glob("*.cs")),SDK/"PatchMap.cs",SDK/"ImageIdentity.cs",SDK/"ShortcutBinding.cs",version],check=True)
-        release={"product":"retas.stylos.manager.x86.v2","version":"0.3.1"}
-        (out/"Stylos-Plugin-Manager-x86.zip").write_bytes(archive({exe.name:exe.read_bytes(),"update.json":json.dumps(release).encode(),
+        release={"product":"retas.stylos.manager.x86.v2","version":VERSION}
+        write_archive(out/"Stylos-Plugin-Manager-x86.zip", archive({exe.name:exe.read_bytes(),"update.json":json.dumps(release).encode(),
                     "README.md":(HERE/"README.md").read_bytes(),"LICENSE":(HERE.parent/"LICENSE").read_bytes()}))
 
 
@@ -64,5 +67,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base",type=Path,action="append",required=True)
     p.add_argument("--zig",default="zig")
-    p.add_argument("--out",type=Path,required=True)
-    a=p.parse_args();build(a.base,a.zig,a.out)
+    add_output_options(p)
+    a=p.parse_args();build(a.base,a.zig,output_directory(a,"plugin-manager",VERSION))
