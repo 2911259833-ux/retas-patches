@@ -12,6 +12,7 @@
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
 | 为打字、作画和快捷键显示动画特效 | [Ridiculous Inbetweener（神经病中割）](../../stylos/ridiculous-inbetweener/README.md) |
 | 为摄影表播放提前准备画面 | [运动检查与后台预渲染](motion-check.md) |
+| 保存后继续画当前胶片或切换赛璐珞 | [后台保存胶片](../../stylos/async-save/README.md) |
 | 连续旋转或缩放时使用快速预览 | [快速导航](../../better-canvas/fast-navigation/README.md) |
 | 沿屏幕轴翻转已旋转的画布 | [画布翻转](../../better-canvas/canvas-flip/README.md) |
 | 调整缩放画布时线条的显示效果 | [画布显示](anti-alias.md) |

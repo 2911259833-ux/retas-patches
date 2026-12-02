@@ -33,9 +33,17 @@ def build(manifest,args):
         d=Path(temp)
         if recipe.get("sources"):
             res=[]
+            # The host throws MSVC C++ exceptions. Compile cleanup frames with
+            # its x86 SEH ABI, then link them into the regular MinGW plugin.
+            for source in recipe.get("sehSources", []):
+                obj=d/(Path(source).stem+".obj")
+                subprocess.run([args.zig,"cc","-target","x86-windows-msvc","-nostdlib","-nostdinc",
+                                "-fno-stack-protector","-fexceptions","-O2","-c",ROOT/source,"-o",obj],check=True)
+                res.append(obj)
             if recipe.get("resource"):
-                res=[d/"page.res"]
-                subprocess.run([args.zig,"rc","/c65001","/fo",res[0],ROOT/recipe["resource"]],check=True)
+                page=d/"page.res"
+                subprocess.run([args.zig,"rc","/c65001","/fo",page,ROOT/recipe["resource"]],check=True)
+                res.append(page)
             module=d/p["module"]
             trace=["-DSTYLOS_NAV_TRACE",ROOT/"better-canvas/bench/trace.c",
                    *[ROOT/x for x in recipe.get("traceSources",[])]] if args.trace else []

@@ -1,0 +1,13 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "async-save",
+  "name": "后台保存胶片",
+  "version": "0.2.0",
+  "module": "module.dll",
+  "files": ["CelSave.dll"],
+  "order": 6,
+  "requires": [{"id": "background-tasks", "ranges": [{"minimum": "1.2.0"}]}],
+  "optionalRequires": [{"id":"motion-check", "ranges":[{"minimum":"0.4.0"}]}],
+  "tags": ["后台任务"]
+}

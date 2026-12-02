@@ -1,0 +1,9 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Async-Save-x86.zip",
+  "sources": ["stylos/async-save/save.c"],
+  "libraries": ["psapi","ole32"],
+  "imageBuilder": "worker_image.py",
+  "runtimeBuild": "Build.ps1",
+  "sehSources": ["stylos/async-save/archive_guard.c"]
+}

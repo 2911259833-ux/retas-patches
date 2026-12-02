@@ -1,0 +1,9 @@
+{
+  "workerSites": [
+    {"rva": "0x17f60", "size": 6},
+    {"rva": "0x6606e8", "size": 12},
+    {"rva": "0x6606c2", "size": 16},
+    {"rva": "0x65f8f4", "size": 4}
+  ],
+  "segments": []
+}

@@ -3,6 +3,7 @@ plugin-manager : on
 retas-devkit : on
 
 background-tasks : on
+async-save : on
 config-backup : on
 environment-backup : on
 modifier-manager : on
