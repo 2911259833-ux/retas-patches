@@ -1,0 +1,9 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Light-Table-Edit-x86.zip",
+  "sources": [
+    "stylos/light-table-edit/edit.c",
+    "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S",
+    "better-canvas/rotation-shortcuts/RotationCalls.S"
+  ]
+}

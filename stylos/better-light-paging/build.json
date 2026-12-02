@@ -1,0 +1,10 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Better-Light-Paging-x86.zip",
+  "sources": [
+    "stylos/better-light-paging/paging.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "cel-navigation",
+  "name": "透光台前后张切换",
+  "version": "1.0.1",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "multi-cel"
+    }
+  ],
+  "tags": [
+    "胶片"
+  ],
+  "order": 24
+}

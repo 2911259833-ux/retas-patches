@@ -1,0 +1,10 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Canvas-Light-Table-x86.zip",
+  "sources": [
+    "stylos/canvas-light-table/light_table.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}

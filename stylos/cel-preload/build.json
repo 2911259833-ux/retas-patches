@@ -1,0 +1,10 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Cel-Preload-x86.zip",
+  "sources": [
+    "stylos/cel-preload/preload.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}

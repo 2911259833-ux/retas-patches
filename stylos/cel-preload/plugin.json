@@ -1,0 +1,27 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "cel-preload",
+  "name": "后台加载胶片",
+  "version": "1.0.0",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "multi-cel"
+    },
+    {
+      "id": "background-tasks"
+    }
+  ],
+  "tags": [
+    "胶片",
+    "后台任务"
+  ],
+  "settings": "后台加载胶片",
+  "order": 23,
+  "optionalRequires": [
+    {
+      "id": "cel-cache"
+    }
+  ]
+}

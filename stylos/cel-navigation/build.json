@@ -1,0 +1,10 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Cel-Navigation-x86.zip",
+  "sources": [
+    "stylos/cel-navigation/navigation.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}

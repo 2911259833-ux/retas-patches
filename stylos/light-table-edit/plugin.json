@@ -1,0 +1,30 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "light-table-edit",
+  "name": "透光台翻页编辑",
+  "version": "1.1.0",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "multi-cel",
+      "ranges": [
+        {
+          "minimum": "1.1.0"
+        }
+      ]
+    },
+    {
+      "id": "canvas-light-table",
+      "ranges": [
+        {
+          "minimum": "1.1.0"
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "胶片"
+  ],
+  "order": 26
+}

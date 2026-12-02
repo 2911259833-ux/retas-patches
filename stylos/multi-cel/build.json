@@ -1,0 +1,14 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Multi-Cel-x86.zip",
+  "sources": [
+    "stylos/multi-cel/module.c",
+    "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S"
+  ],
+  "libraries": [
+    "advapi32", "psapi", "comdlg32"
+  ],
+  "sehSources": [
+    "stylos/async-save/archive_guard.c"
+  ]
+}

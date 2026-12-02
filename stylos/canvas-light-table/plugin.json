@@ -1,0 +1,17 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "canvas-light-table",
+  "name": "画布与透光台联动",
+  "version": "1.1.1",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "multi-cel", "ranges": [{"minimum":"1.1.0"}]
+    }
+  ],
+  "tags": [
+    "胶片"
+  ],
+  "order": 25
+}
