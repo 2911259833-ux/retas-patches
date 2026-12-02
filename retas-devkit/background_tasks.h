@@ -44,4 +44,17 @@ typedef struct {
 /* Optional companion service. Register on init so the manager can display an
    idle plugin before its first ticket. The id is the same one used by enqueue. */
 #define RETAS_BACKGROUND_PROVIDER "retas.background-provider.v1"
-typedef BOOL (WINAPI *RetasRegisterBackgroundProvider)(const WCHAR *id,const WCHAR *displayName);
+typedef BOOL(WINAPI* RetasRegisterBackgroundProvider)(const WCHAR* id,
+                                                     const WCHAR* displayName);
+
+/* Seal the ticket immediately before an irreversible file replacement.
+   During final window destruction, a provider draining accepted work may
+   also seal a still-queued ticket. Cancelled tickets can never be sealed. */
+#define RETAS_BACKGROUND_COMMIT "retas.background-commit.v1"
+typedef BOOL(WINAPI* RetasBeginCommit)(DWORD ticket, BOOL shutting_down);
+
+/* Replace a waiting payload without creating a second history row. Returns
+   FALSE once the ticket has been granted, cancelled or retired. */
+#define RETAS_BACKGROUND_REVISE "retas.background-revise.v1"
+typedef BOOL(WINAPI* RetasReviseQueued)(DWORD ticket, DWORD memory_mib,
+                                        DWORD disk_mib);

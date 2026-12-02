@@ -13,7 +13,7 @@ typedef struct {
   int priority;
   ULONGLONG batch, order, stamp;
   TaskState state;
-  BOOL released, inPool, deferred;
+  BOOL released, inPool, deferred, committing;
   TaskBudget grant;
 } Task;
 static Task jobs[Capacity];
@@ -179,10 +179,30 @@ static void remember_result(const Task* j) {
   if (index >= 0)
     lastResult[index] = *j;
 }
+static BOOL WINAPI begin_commit(DWORD ticket, BOOL shutting_down) {
+  AcquireSRWLockExclusive(&lock);
+  Task* j = find(ticket);
+  BOOL ok = j && (j->state == TaskGranted || (shutting_down && j->state == TaskQueued));
+  if (ok)
+    j->committing = TRUE;
+  ReleaseSRWLockExclusive(&lock);
+  return ok;
+}
+static BOOL WINAPI revise_queued(DWORD ticket, DWORD memory, DWORD disk) {
+  AcquireSRWLockExclusive(&lock);
+  Task* j = find(ticket);
+  BOOL ok = j && !j->committing && j->state == TaskQueued;
+  if (ok) {
+    j->requested[1] = memory;
+    j->requested[2] = disk;
+  }
+  ReleaseSRWLockExclusive(&lock);
+  return ok;
+}
 static void WINAPI cancel(DWORD ticket) {
   AcquireSRWLockExclusive(&lock);
   Task* j = find(ticket);
-  if (j && (j->state == TaskQueued || j->state == TaskGranted)) {
+  if (j && !j->committing && (j->state == TaskQueued || j->state == TaskGranted)) {
     j->state = j->state == TaskQueued ? TaskCancelled : TaskStopping;
     j->stamp = ++sequence;
     if (j->state >= TaskDone)
@@ -273,7 +293,7 @@ static BOOL WINAPI parallel(DWORD ticket, DWORD count, TaskIndexFn run,
 static void WINAPI set_ready(DWORD ticket, BOOL ready) {
   AcquireSRWLockExclusive(&lock);
   Task* j = find(ticket);
-  if (j && !j->inPool &&
+  if (j && !j->inPool && !j->committing &&
       (j->state == TaskQueued || (!ready && j->state == TaskGranted))) {
     j->deferred = !ready;
     j->state = TaskQueued;
@@ -550,7 +570,7 @@ static void refresh(void) {
                           LVIS_SELECTED | LVIS_FOCUSED);
   PanelRow r = selected(panel);
   Task* task = r.taskIndex < 0 ? NULL : rows + r.taskIndex;
-  EnableWindow(GetDlgItem(panel, Stop), task && task->state <= TaskGranted);
+  EnableWindow(GetDlgItem(panel, Stop), task && !task->committing && task->state <= TaskGranted);
   EnableWindow(GetDlgItem(panel, Up),
                task && task->state == TaskQueued && r.taskIndex > 0 &&
                    rows[r.taskIndex - 1].state == TaskQueued);
@@ -767,6 +787,8 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                           (LPCWSTR)RetasPluginInit, &instance) ||
       !h->provide(RETAS_BACKGROUND_PROVIDER, (void*)register_provider) ||
+      !h->provide(RETAS_BACKGROUND_COMMIT, (void*)begin_commit) ||
+      !h->provide(RETAS_BACKGROUND_REVISE, (void*)revise_queued) ||
       !h->provide(RETAS_BACKGROUND_TASKS, (void*)&service))
     return FALSE;
   DWORD size = sizeof pinned;

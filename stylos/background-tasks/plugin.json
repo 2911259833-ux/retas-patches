@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "background-tasks",
   "name": "后台任务",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "module": "module.dll",
   "settings": "后台任务",
   "order": 5,
