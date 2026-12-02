@@ -69,10 +69,11 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 
 | 插件 | 源码 | 组件包 |
 |---|---|---|
-| 后台任务、资源配置与动检状态栏 | [background-tasks](stylos/background-tasks/) | `Stylos-BackgroundTasks-x86-1.1.1.zip` |
+| 后台任务、资源配置与动检状态栏 | [background-tasks](stylos/background-tasks/) | `Stylos-BackgroundTasks-x86-1.2.0.zip` |
+| 胶片切张与后台保存 | [async-save](stylos/async-save/) | `Stylos-Async-Save-x86-0.3.1.zip` |
 | 配置备份管理器 | [config-backup](stylos/config-backup/) | `Stylos-ConfigBackup-x86-1.0.1.zip` |
 | 备份插件启用状态 | [environment-backup](stylos/environment-backup/) | `Stylos-EnvironmentBackup-x86-1.0.1.zip` |
-| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.2.1.zip` |
+| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.2.2.zip` |
 | 拖拽调整笔刷大小 | [brush-resize](stylos/brush-resize/) | `Stylos-Brush-Resize-x86-1.1.0.zip` |
 | 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.1.1.zip` |
 | 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86-1.0.0.zip` |
@@ -85,7 +86,11 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86-0.2.0.zip` |
 | 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.2.zip` |
 | 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
-| 摄影表运动检查、后台预渲染与缓存 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.3.4.zip` |
+| 多胶片画布与增量预载 | [多胶片画布](stylos/multi-cel/)、[后台加载胶片](stylos/cel-preload/) | `Stylos-Multi-Cel-x86-1.1.3.zip`、`Stylos-Cel-Preload-x86-1.0.0.zip` |
+| 独立按键翻页与普通胶片数字键 | [更好的透光台翻页](stylos/better-light-paging/) | `Stylos-Better-Light-Paging-x86-1.0.0.zip` |
+| 胶片及曝光缓存 | [胶片缓存](stylos/cel-cache/)、[曝光缓存](stylos/exposure-cache/) | `Stylos-Cel-Cache-x86-1.0.0.zip`、`Stylos-Exposure-Cache-x86-1.0.0.zip` |
+| 透光台导航、同步与检视编辑 | [前后张](stylos/cel-navigation/)、[组同步](stylos/canvas-light-table/)、[翻页编辑](stylos/light-table-edit/) | `Stylos-Cel-Navigation-x86-1.0.1.zip`、`Stylos-Canvas-Light-Table-x86-1.1.1.zip`、`Stylos-Light-Table-Edit-x86-1.1.0.zip` |
+| 摄影表动画检查 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.5.0.zip` |
 | 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86-0.2.0.zip` |
 | Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86-0.2.0.zip` |
 | 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |

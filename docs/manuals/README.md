@@ -11,6 +11,12 @@
 | 同时启动多个 Stylos 窗口 | [允许多开](../../stylos/multiple-instances/) |
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
 | 为打字、作画和快捷键显示动画特效 | [Ridiculous Inbetweener（神经病中割）](../../stylos/ridiculous-inbetweener/README.md) |
+| 在同一画布编辑多张胶片、追加或移除胶片 | [多胶片画布](../../stylos/multi-cel/README.md) |
+| 按范围或整轨在后台装入邻张 | [后台加载胶片](../../stylos/cel-preload/README.md) |
+| 单张胶片准备与摄影表曝光缓存 | [胶片缓存](../../stylos/cel-cache/README.md)、[曝光缓存](../../stylos/exposure-cache/README.md) |
+| 用透光台的前后张命令切换编辑张 | [透光台前后张切换](../../stylos/cel-navigation/README.md) |
+| 同步透光台胶片，在检视时直接编辑 | [透光台联动](../../stylos/canvas-light-table/README.md)、[翻页编辑](../../stylos/light-table-edit/README.md)、[更好的透光台翻页](../../stylos/better-light-paging/README.md) |
+| 查看后台任务、取消预载或设置缓存额度 | [后台任务](../../stylos/background-tasks/README.md) |
 | 为摄影表播放提前准备画面 | [运动检查与后台预渲染](motion-check.md) |
 | 保存后继续画当前胶片或切换赛璐珞 | [后台保存胶片](../../stylos/async-save/README.md) |
 | 连续旋转或缩放时使用快速预览 | [快速导航](../../better-canvas/fast-navigation/README.md) |

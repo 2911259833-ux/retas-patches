@@ -20,6 +20,14 @@ anti-alias : on
 canvas-flip : on
 fast-navigation : on
 inbetween : on
+multi-cel : on
+cel-preload : on
+cel-navigation : on
+canvas-light-table : on
+light-table-edit : on
+better-light-paging : on
+cel-cache : on
+exposure-cache : on
 motion-check : on
 mousewheel-zoom : on
 
