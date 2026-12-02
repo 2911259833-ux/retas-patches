@@ -63,10 +63,29 @@ static BOOL WINAPI register_control(const RetasToolShortcut* t,
 }
 static RetasKeyStatus WINAPI query_key(RetasShortcutScope, UINT, DWORD,
                                        RetasKeyOwner*);
+static BOOL control_surface(HWND frame, HWND target) {
+  HWND root = GetAncestor(target, GA_ROOT);
+  if (root == frame)
+    return TRUE;
+  if (GetAncestor(target, GA_ROOTOWNER) != frame)
+    return FALSE;
+  WCHAR name[48];
+  if (!GetClassNameW(root, name, ARRAYSIZE(name)))
+    return FALSE;
+  static const WCHAR* const palettes[] = {
+      L"CToolPalette",       L"CToolOptionPalette",
+      L"CLayerPalette",      L"CFilePreviewerPalette",
+      L"CLightTablePalette", L"CColorPalette",
+      L"CPreviewer"};
+  for (UINT i = 0; i < ARRAYSIZE(palettes); ++i)
+    if (!lstrcmpW(name, palettes[i]))
+      return TRUE;
+  return FALSE;
+}
 BOOL DispatchShortcutControl(HWND frame, const MSG* m) {
   if (!frame || !IsWindowEnabled(frame) || GetCapture() || !m->hwnd ||
       (m->message != WM_KEYDOWN && m->message != WM_SYSKEYDOWN) ||
-      GetAncestor(m->hwnd, GA_ROOT) != frame)
+      !control_surface(frame, m->hwnd))
     return FALSE;
   for (HWND w = m->hwnd; w && w != frame; w = GetParent(w)) {
     WCHAR name[48];
@@ -92,7 +111,7 @@ typedef struct {
   BYTE* bindings;
   int selected;
   DWORD draft[64], initial[64], candidate;
-  BOOL hadConflict[64];
+  BOOL hadConflict[64], touched[64];
   WCHAR nativeReset[80];
 } Editor;
 
@@ -301,9 +320,10 @@ static RetasAssignStatus WINAPI assign_key(RetasShortcutScope scope,
         return RETAS_ASSIGN_CONFLICT;
       if (status != RETAS_KEY_FREE)
         return RETAS_ASSIGN_UNAVAILABLE;
-      if (scope == RETAS_KEYS_DRAFT)
+      if (scope == RETAS_KEYS_DRAFT) {
         active_editor->draft[i] = chord;
-      else if (!tools[i].save(chord))
+        active_editor->touched[i] = TRUE;
+      } else if (!tools[i].save(chord))
         return RETAS_ASSIGN_SAVE_FAILED;
       return RETAS_ASSIGN_OK;
     }
@@ -437,28 +457,58 @@ static LRESULT CALLBACK page_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
 /* Each native page uses the same recorder. Read its accepted binding code
    after Stylos processes input, so layout mapping and reserved keys stay
    native. */
-static BOOL native_plugin_conflict(HWND page, Editor* e, RetasKeyOwner* owner) {
-  if (page == e->page && e->selected >= 0)
-    return FALSE;
+static DWORD native_candidate(HWND page) {
   HWND edit = GetDlgItem(page, NewKey);
   BYTE* rec = (BYTE*)GetWindowLongPtrW(edit, GWLP_USERDATA);
   if (!rec || *(BYTE**)rec != image() + 0x5f308c || *(HWND*)(rec + 4) != edit ||
       !*(DWORD*)(rec + 0xa0))
-    return FALSE;
-  WORD key = *(WORD*)(rec + 0x9c), mod = *(WORD*)(rec + 0x9e);
-  WORD vk = binding_vk(key);
-  if (!vk || mod > 7)
-    return FALSE;
+    return 0;
+  WORD vk = binding_vk(*(WORD*)(rec + 0x9c));
+  WORD mod = *(WORD*)(rec + 0x9e);
+  return vk && mod <= 7 ? vk | ((DWORD)mod << 8) : 0;
+}
+static UINT selected_command(HWND page) {
   HWND commands = GetDlgItem(page, Commands);
   LRESULT row = commands ? SendMessageW(commands, LB_GETCURSEL, 0, 0) : LB_ERR;
-  UINT exclude =
-      row == LB_ERR ? 0 : (UINT)SendMessageW(commands, LB_GETITEMDATA, row, 0);
-  return plugin_owner(e, exclude, vk | ((DWORD)mod << 8), owner);
+  return row == LB_ERR ? 0
+                       : (UINT)SendMessageW(commands, LB_GETITEMDATA, row, 0);
+}
+static int menu_control(HWND page) {
+  UINT command = selected_command(page);
+  for (UINT i = 0; command && i < count; ++i)
+    if (controls[i] && tools[i].command == command)
+      return (int)i;
+  return -1;
+}
+static BOOL native_plugin_conflict(HWND page, Editor* e, RetasKeyOwner* owner) {
+  if (page == e->page && e->selected >= 0)
+    return FALSE;
+  return plugin_owner(e, selected_command(page), native_candidate(page), owner);
 }
 static void preview_native(HWND page, Editor* e) {
   RetasKeyOwner owner;
   WCHAR hint[160];
-  if (e->blockedPage == page)
+  int i = menu_control(page);
+  if (i >= 0) {
+    // The native menu and the Tools row edit the same DevKit control draft.
+    WCHAR name[96], old[96];
+    key_name(e->draft[i], name);
+    GetDlgItemTextW(page, Current, old, ARRAYSIZE(old));
+    if (lstrcmpW(old, name))
+      SetDlgItemTextW(page, Current, name);
+    EnableWindow(GetDlgItem(page, Clear), e->draft[i] != 0);
+    DWORD chord = native_candidate(page);
+    RetasKeyStatus status =
+        query_key(RETAS_KEYS_DRAFT, tools[i].command, chord, &owner);
+    if (e->blockedPage != page && status == RETAS_KEY_FREE) {
+      EnableWindow(GetDlgItem(page, Assign), chord && tools[i].valid(chord));
+      return;
+    }
+    if (e->blockedPage == page)
+      lstrcpyW(hint, space_notice);
+    else
+      conflict_text(hint, status, &owner);
+  } else if (e->blockedPage == page)
     lstrcpyW(hint, space_notice);
   else if (native_plugin_conflict(page, e, &owner))
     conflict_text(hint, RETAS_KEY_OCCUPIED, &owner);
@@ -495,14 +545,33 @@ static LRESULT CALLBACK native_page_proc(HWND page, UINT msg, WPARAM wp,
       (LOWORD(wp) == Categories || LOWORD(wp) == Commands ||
        LOWORD(wp) == Mirror))
     e->blockedPage = NULL;
+  if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED &&
+      (LOWORD(wp) == Assign || LOWORD(wp) == Clear)) {
+    int i = menu_control(page);
+    if (i >= 0) {
+      DWORD chord = LOWORD(wp) == Clear ? 0 : native_candidate(page);
+      if ((LOWORD(wp) == Clear || (chord && e->blockedPage != page)) &&
+          assign_key(RETAS_KEYS_DRAFT, tools[i].command, chord, NULL) ==
+              RETAS_ASSIGN_OK)
+        DefSubclassProc(page, WM_COMMAND, MAKEWPARAM(Commands, LBN_SELCHANGE),
+                        (LPARAM)GetDlgItem(page, Commands));
+      preview_native(page, e);
+      return 0;
+    }
+  }
   if (msg == WM_COMMAND && LOWORD(wp) == Assign && HIWORD(wp) == BN_CLICKED &&
       (e->blockedPage == page || native_plugin_conflict(page, e, NULL))) {
     preview_native(page, e);
     return 0;
   }
   LRESULT result = DefSubclassProc(page, msg, wp, lp);
-  if (msg == WM_COMMAND && IsWindow(page))
+  if (msg == WM_COMMAND && IsWindow(page) &&
+      (LOWORD(wp) == Commands || LOWORD(wp) == Categories ||
+       LOWORD(wp) == NewKey || LOWORD(wp) == Assign || LOWORD(wp) == Clear ||
+       LOWORD(wp) == ClearAll))
     preview_native(page, e);
+  if (msg == WM_SHOWWINDOW && wp && page == e->page && e->selected >= 0)
+    paint(e);
   if (msg == WM_SHOWWINDOW && wp && (page != e->page || e->selected < 0)) {
     HWND edit = GetDlgItem(page, NewKey);
     SendMessageW(page, WM_COMMAND, MAKEWPARAM(NewKey, 2), (LPARAM)edit);
@@ -538,10 +607,10 @@ static LRESULT CALLBACK dialog_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
         return 0;
       }
     for (UINT i = 0; i < count; i++)
-      if (e->draft[i] != e->initial[i]) {
+      if (e->touched[i]) {
         if (!tools[i].save(e->draft[i])) {
           for (UINT j = 0; j < i; j++)
-            if (e->draft[j] != e->initial[j])
+            if (e->touched[j])
               tools[j].save(e->initial[j]);
           MessageBoxW(w, L"无法保存快捷键，请检查是否与其他分配冲突。",
                       tools[i].label, MB_ICONWARNING);
@@ -549,7 +618,7 @@ static LRESULT CALLBACK dialog_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
         }
       }
     for (UINT i = 0; i < count; i++)
-      if (e->draft[i] != e->initial[i]) {
+      if (e->touched[i]) {
         // Remove a migrated menu command from the draft accelerator list.
         typedef Binding*(__thiscall * Find)(BYTE*, int);
         typedef int(__thiscall * Index)(BYTE*, Binding*);
@@ -561,6 +630,7 @@ static LRESULT CALLBACK dialog_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
             ((Remove)(image() + 0x18c60))(e->bindings, n);
         }
         e->initial[i] = e->draft[i];
+        e->touched[i] = FALSE;
       }
   }
   if (msg == WM_NCDESTROY) {

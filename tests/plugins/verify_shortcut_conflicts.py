@@ -91,7 +91,67 @@ BOOL WINAPI RetasPluginInit(const RetasHost *host, RetasPlugin *plugin){
     subprocess.run([host/"StylosPluginManager.exe", "--install", host, package], env=env, check=True)
 
 
-def dialog_checks(proc):
+def backup_control_checks(page, mirror, menu_page):
+    """Exercise the DevKit control in the dialog draft. The caller cancels it."""
+    import winreg
+    send = user.SendMessageW
+    item = user.GetDlgItem
+    row = send(mirror, 0x1a2, -1, "配置备份管理器")
+    assert row >= 0, "Missing backup manager control"
+    send(mirror, 0x186, row, 0)
+    send(page, 273, 0x16ec1, mirror)
+    current = item(page, 0x6cd)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RETAS\ConfigBackup") as key:
+            saved, _ = winreg.QueryValueEx(key, "Shortcut")
+    except FileNotFoundError:
+        saved = 0
+    if not saved:
+        assert text(current) == "", "An unassigned control has a live shortcut"
+    # Choose a free function key, stage it, then check both ways to unbind.
+    for action in (0x6dd, 0x6dc):  # Clear, Restore default
+        for vk in range(0x80, 0x85):
+            send(item(page, 0x6ec2), 0x100, vk, 1)
+            if user.IsWindowEnabled(item(page, 0x6da)):
+                break
+        else:
+            raise AssertionError("No free test chord for backup manager")
+        send(page, 273, 0x6da, item(page, 0x6da))
+        assert text(current)
+        send(page, 273, action, item(page, action))
+        assert text(current) == ""
+
+    # The same control is also listed by its menu command. Edits made there
+    # must update the Tools draft without creating an unnamed native binding.
+    categories = item(menu_page, 0x6d3)
+    commands = item(menu_page, 0x6d0)
+    for category in range(send(categories, 0x18b, 0, 0)):
+        send(categories, 0x186, category, 0)
+        send(menu_page, 273, 0x106d3, categories)
+        ids = [send(commands, 0x199, i, 0) for i in range(send(commands, 0x18b, 0, 0))]
+        if 0x6e78 in ids:
+            send(commands, 0x186, ids.index(0x6e78), 0)
+            send(menu_page, 273, 0x106d0, commands)
+            break
+    else:
+        raise AssertionError("Missing backup manager menu command")
+    assert not text(item(menu_page, 0x6cd))
+    for vk in range(0x74, 0x85):
+        send(item(menu_page, 0x6cf), 0x100, vk, 1)
+        if user.IsWindowEnabled(item(menu_page, 0x6da)):
+            break
+    else:
+        raise AssertionError("No free menu shortcut for backup manager")
+    send(menu_page, 273, 0x6da, item(menu_page, 0x6da))
+    assigned = text(item(menu_page, 0x6cd))
+    send(page, 273, 0x16ec1, mirror)
+    assert assigned and text(current) == assigned
+    send(menu_page, 273, 0x6dd, item(menu_page, 0x6dd))
+    send(page, 273, 0x16ec1, mirror)
+    assert not text(current)
+
+
+def dialog_checks(proc, backup_enabled):
     send = user.SendMessageW
     item = user.GetDlgItem
     frame = wait_for(lambda: next((w for w,c in windows(proc.pid) if c=="DrawFrameWnd"),0), "frame")
@@ -128,6 +188,8 @@ def dialog_checks(proc):
     assert {0x6e50,0x6e51,0x6e52} <= ids and 0x6e54 not in ids
     send(categories,0x186,0,0)
     send(menu_page,273,0x106d3,categories)
+    if backup_enabled:
+        backup_control_checks(page, mirror, menu_page)
     rotate = send(mirror,0x1a2,-1,"快速旋转")
     assert rotate >= 0
     select(rotate)
@@ -205,7 +267,10 @@ if __name__ == "__main__":
         from PIL import Image
         drawing = work/"drawing.bmp"
         Image.new("RGB",(16,16),"white").save(drawing)
+        import configparser
+        features = configparser.ConfigParser(interpolation=None)
+        features.read(host/".stylos-plugins/modules.ini", encoding="utf-16")
         with launch(host/"Stylos.exe", drawing, env) as proc:
             wait_for(lambda: result.exists() and result.stat().st_size==4, "live DevKit query and assignment")
             assert result.read_bytes()==b"PASS"
-            dialog_checks(proc)
+            dialog_checks(proc, features.getboolean("Features", "ConfigBackup", fallback=False))
