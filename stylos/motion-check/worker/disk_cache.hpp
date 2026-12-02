@@ -38,19 +38,43 @@ struct CacheInput {
         FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr)){
         if(handle!=INVALID_HANDLE_VALUE)GetFileSizeEx(handle,&size);
     }
-    ~CacheInput(){if(handle!=INVALID_HANDLE_VALUE)CloseHandle(handle);}
+    void close(){if(handle!=INVALID_HANDLE_VALUE){CloseHandle(handle);handle=INVALID_HANDLE_VALUE;}}
+    ~CacheInput(){close();}
     bool read(void* dest,DWORD count){
         DWORD got=0;return handle!=INVALID_HANDLE_VALUE&&ReadFile(handle,dest,count,&got,nullptr)&&got==count;
     }
 };
-static bool cached_pixels(const fs::path& path,int w,int h,std::vector<BYTE>* output=nullptr){
+static bool store_pixels(const fs::path& dir,const fs::path& path,int w,int h,
+                         std::span<const BYTE> pixels,DWORD disk_mib){
+    if(pixels.empty() || pixels.size()>LZ4_MAX_INPUT_SIZE)return false;
+    const int capacity=LZ4_compressBound(static_cast<int>(pixels.size()));
+    Header header{FrameLz4,DWORD(w),DWORD(h),0,{}};
+    std::vector<BYTE> packed(capacity);
+    return encode_playback_block(&header,pixels.data(),DWORD(pixels.size()),packed.data(),capacity) &&
+           store_cache_file(dir.c_str(),path.c_str(),&header,sizeof(header),packed.data(),header.size,disk_mib);
+}
+static bool cached_pixels(const fs::path& path,int w,int h,std::vector<BYTE>* output=nullptr,DWORD upgrade_mib=0){
     CacheInput file(path);Header header{};
     const auto size=size_t(w)*h*4;
-    if(!file.read(&header,sizeof(header))||header.magic!=FrameZlib||header.w!=DWORD(w)||header.h!=DWORD(h)||
-       !header.size||header.size>compressBound(uLong(size))||file.size.QuadPart!=sizeof(header)+header.size)return false;
-    std::vector<BYTE> packed(header.size),raw(size);uLongf length=uLongf(size);
-    if(!file.read(packed.data(),header.size)||uncompress(raw.data(),&length,packed.data(),header.size)!=Z_OK||
-       length!=size||fingerprint(raw)!=std::to_array(header.digest))return false;
+    if(!file.read(&header,sizeof(header)) || header.w!=DWORD(w) || header.h!=DWORD(h) ||
+       !size || size>LZ4_MAX_INPUT_SIZE || !header.size || file.size.QuadPart!=sizeof(header)+header.size)return false;
+    if(header.magic==FrameLz4){
+        if(!playback_block_size(DWORD(size),header.size))return false;
+    }else if(header.magic!=FrameZlib || header.size>compressBound(uLong(size)))return false;
+    std::vector<BYTE> packed(header.size),raw(size);
+    if(!file.read(packed.data(),header.size))return false;
+    if(header.magic==FrameLz4){
+        if(!decode_playback_block(&header,packed.data(),raw.data(),DWORD(size)))return false;
+    }else{
+        uLongf length=uLongf(size);
+        if(uncompress(raw.data(),&length,packed.data(),header.size)!=Z_OK || length!=size ||
+           fingerprint(raw)!=std::to_array(header.digest))return false;
+        if(upgrade_mib){
+            file.close();
+            try{store_pixels(path.parent_path(),path,w,h,raw,upgrade_mib);}
+            catch(const std::bad_alloc&){/* The verified legacy frame is still usable. */}
+        }
+    }
     if(output)*output=std::move(raw);
     return true;
 }
@@ -83,7 +107,7 @@ static std::optional<retas::PreparedMotionCel> read_drawing(const fs::path& path
     cel.pixels.resize(start);if(start)std::memcpy(cel.pixels.data(),raw.data()+size_t(hdr.runs)*sizeof(DiskRun),start*4);
     return cel;
 }
-static void save_drawing(const fs::path& dir,const fs::path& path,const retas::PreparedMotionCel& cel){
+static void save_drawing(const fs::path& dir,const fs::path& path,const retas::PreparedMotionCel& cel,DWORD disk_mib){
     const size_t size=cel.runs.size()*sizeof(DiskRun)+cel.pixels.size()*4;
     if(size>max_drawing_bytes||cel.missing)return;
     std::vector<BYTE> raw(std::max<size_t>(1,size));size_t pos=0;
@@ -95,5 +119,5 @@ static void save_drawing(const fs::path& dir,const fs::path& path,const retas::P
     uLongf bound=compressBound(uLong(size));std::vector<BYTE> packed(bound);
     if(compress2(packed.data(),&bound,raw.data(),uLong(size),1)!=Z_OK)return;
     DrawingHeader hdr{0x314c4543,DWORD(cel.runs.size()),DWORD(cel.pixels.size()),DWORD(bound),fingerprint({raw.data(),size})};
-    store_cache_file(dir.c_str(),path.c_str(),&hdr,sizeof(hdr),packed.data(),hdr.packed);
+    store_cache_file(dir.c_str(),path.c_str(),&hdr,sizeof(hdr),packed.data(),hdr.packed,disk_mib);
 }

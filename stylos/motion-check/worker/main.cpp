@@ -1,6 +1,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "../src/frame_cache.h"
+#include "../src/playback_block.h"
 #include "../src/cache_space.h"
 #include "../src/display_bitmap.h"
 #include "retas/numeric.hpp"
@@ -65,22 +65,13 @@ public:
     }
 };
 using DirtyLoader=std::function<std::optional<retas::PreparedMotionCel>(const fs::path&)>;
-static bool store_pixels(const fs::path& out,const fs::path& path,int w,int h,std::span<const BYTE> pixels){
-    Header header{FrameZlib,DWORD(w),DWORD(h),0,{}};
-    auto digest=fingerprint(pixels);std::copy(digest.begin(),digest.end(),header.digest);
-    auto capacity=compressBound(static_cast<uLong>(pixels.size()));std::vector<BYTE> packed(capacity);
-    if(compress2(packed.data(),&capacity,pixels.data(),static_cast<uLong>(pixels.size()),1)!=Z_OK)return false;
-    header.size=capacity;
-    return store_cache_file(out.c_str(),path.c_str(),&header,sizeof(header),packed.data(),header.size);
-}
-
 // Use the same GDI halftone conversion as the player. A display-sized copy is
 // optional; the canonical frame remains usable if GDI or the cache is full.
 static void prepare_display(const fs::path& out,const fs::path& full,const Hash& key,
-                            int w,int h,int dw,int dh){
+                            int w,int h,int dw,int dh,DWORD disk_mib){
     WCHAR name[72];if(!display_frame_name(key.data(),dw,dh,name))return;
     const auto path=out/name;
-    std::error_code ec;if(fs::exists(path,ec))return;
+    std::error_code ec;if(fs::exists(path,ec) && cached_pixels(path,dw,dh,nullptr,disk_mib))return;
     std::vector<BYTE> pixels;if(!cached_pixels(full,w,h,&pixels))return;
     HDC dc=GetDC(nullptr);if(!dc)return;
     BITMAPINFO info;bitmap_info(&info,dw,dh);void* bits=nullptr;
@@ -88,10 +79,10 @@ static void prepare_display(const fs::path& out,const fs::path& full,const Hash&
     bool ready=bitmap&&blit_pixels(dc,bitmap,dw,dh,pixels.data(),w,h);
     if(ready){GdiFlush();pixels.resize(size_t(dw)*dh*4);memcpy(pixels.data(),bits,pixels.size());}
     if(bitmap)DeleteObject(bitmap);ReleaseDC(nullptr,dc);
-    if(ready)store_pixels(out,path,dw,dh,pixels);
+    if(ready)store_pixels(out,path,dw,dh,pixels,disk_mib);
 }
 static void write_frame(const fs::path& out,const fs::path& path,const retas::Raster& image,
-                        RenderPool& pool,BYTE* shared,bool persist){
+                        RenderPool& pool,BYTE* shared,bool persist,DWORD disk_mib){
     const auto bytes=size_t(image.width)*image.height*4;
     ULARGE_INTEGER free_space{};
     if(!shared&&(!GetDiskFreeSpaceExW(out.c_str(),&free_space,nullptr,nullptr)||free_space.QuadPart<128ULL*1024*1024+bytes))
@@ -105,7 +96,7 @@ static void write_frame(const fs::path& out,const fs::path& path,const retas::Ra
     });
     if(shared)memcpy(shared,pixels.data(),bytes);
     if(!persist)return;
-    if(!store_pixels(out,path,image.width,image.height,pixels)&&!shared)
+    if(!store_pixels(out,path,image.width,image.height,pixels,disk_mib)&&!shared)
         throw std::runtime_error("Cannot publish frame within the disk budget");
 
 }
@@ -154,7 +145,7 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
         keys[n]=composed_key(prefs,ctx,sources,absent,w,h);outputs[n]=frame_path(out,keys[n]);
         if(dirty_loader&&volatile_frames&&volatile_frames->read(keys[n],shared,size_t(w)*h*4)){needs[n]=0;mark(n,true,false);return;}
         std::vector<BYTE> pixels;
-        try{if(!dirty_loader&&cached_pixels(outputs[n],w,h,shared?&pixels:nullptr)){
+        try{if(!dirty_loader&&cached_pixels(outputs[n],w,h,shared?&pixels:nullptr,shared?0:config.disk_mib)){
             if(shared)memcpy(shared,pixels.data(),pixels.size());
             needs[n]=0;mark(n,true,false);
         }}catch(const std::bad_alloc&){/* Retry under the render memory policy. */}
@@ -171,7 +162,7 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
             if(source_identity(p,fingerprint(bytes))!=*id)throw std::runtime_error("Drawing changed while preparing");
         });
         if(cel.missing)throw std::runtime_error("Drawing disappeared while preparing");
-        try{save_drawing(out,path,cel);}catch(const std::bad_alloc&){}
+        try{save_drawing(out,path,cel,config.disk_mib);}catch(const std::bad_alloc&){}
         {std::lock_guard guard(log);++result.cel_renders;if(status)InterlockedIncrement(&status->cel_renders);}
         return cel;
     };
@@ -188,7 +179,7 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
         std::vector<Hash> wanted;
         for(auto& path:ordered[n])if(auto id=ids.at(path))wanted.push_back(*id);
         if(used!=wanted)throw std::runtime_error("Exposure changed while rendering");
-        write_frame(out,outputs[n],image,pool,shared,!dirty_loader);
+        write_frame(out,outputs[n],image,pool,shared,!dirty_loader,config.disk_mib);
         if(dirty_loader&&volatile_frames)volatile_frames->store(keys[n],shared,size_t(w)*h*4);
         mark(n,false,false);
     };
@@ -217,7 +208,7 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
         if(dw&&dh&&*dw>0&&*dh>0&&(*dw!=w||*dh!=h)){
             for(size_t i=0;i<outputs.size();++i){
                 if(outputs[i].empty())continue;
-                try{prepare_display(out,outputs[i],keys[i],w,h,*dw,*dh);}
+                try{prepare_display(out,outputs[i],keys[i],w,h,*dw,*dh,config.disk_mib);}
                 catch(const std::bad_alloc&){break;}
                 catch(const std::runtime_error&){/* Playback can scale the canonical frame. */}
             }
@@ -318,10 +309,17 @@ static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSett
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        auto config=render_settings();limit_renderer_memory(config.memory_mib);
+        const bool serve=(argc==4 || argc==7) && !wcscmp(argv[1],L"--serve");
+        auto config=render_settings();
+        if(serve && argc==7){
+            config.threads=std::stoul(argv[4]);
+            config.memory_mib=std::stoul(argv[5]);
+            config.disk_mib=std::stoul(argv[6]);
+            if(!config.threads || !valid_render_settings(&config))return 2;
+        }
+        limit_renderer_memory(config.memory_mib);
         const auto count=std::min(config.threads?unsigned(config.threads):std::min(4u,unsigned(render_cpus())),std::max(1u,unsigned(config.memory_mib)/128u));
         RenderPool pool(count);
-        const bool serve=argc==4&&!wcscmp(argv[1],L"--serve");
         if(serve||argc==5){
             DWORD id=std::stoul(argv[serve?2:4]);HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,id);if(!parent)return 2;
             std::thread([parent]{if(WaitForSingleObject(parent,INFINITE)==WAIT_OBJECT_0)ExitProcess(0);CloseHandle(parent);}).detach();

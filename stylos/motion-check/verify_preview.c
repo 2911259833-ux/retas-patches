@@ -5,6 +5,37 @@ static RenderSettings qa_settings(void){RenderSettings s={1,6,1,1024,512,{0}};wc
 // Integration test needs an installed rcwCmn.dll and the matching 64-bit worker beside this EXE.
 #include "src/engine.c"
 #define CHECK(cond) do{if(!(cond)){fprintf(stderr,"failed line %d: %s\n",__LINE__,#cond);return 1;}}while(0)
+static int check_playback_block(void){
+    BYTE src[4096],out[4096],packed[4200];
+    for(unsigned i=0;i<sizeof(src);++i)src[i]=(BYTE)((i/32)^i);
+    Header h={0};CHECK(encode_playback_block(&h,src,sizeof src,packed,sizeof packed));
+    CHECK(h.magic==FrameLz4 && decode_playback_block(&h,packed,out,sizeof out));
+    CHECK(!memcmp(src,out,sizeof out));
+    CHECK(!decode_playback_block(&h,packed,out,sizeof(out)-4));
+    packed[h.size/2]^=1;
+    CHECK(!decode_playback_block(&h,packed,out,sizeof out));
+    return 0;
+}
+static int check_attached_playback_bitmap(void){
+    HMODULE common=LoadLibraryW(L"rcwCmn.dll");CHECK(common);
+    typedef void(THIS *Attach)(void*,HBITMAP,int);
+    typedef void*(THIS *Construct)(void*);
+    Construct construct=(Construct)GetProcAddress(common,"??0RCBitmap@@QAE@XZ");
+    Attach attach=(Attach)GetProcAddress(common,"?Attach@RCBitmap@@QAEXPAUHBITMAP__@@H@Z");
+    DestroyBitmap destroy=(DestroyBitmap)GetProcAddress(common,"?Destroy@RCBitmap@@QAEXXZ");
+    CHECK(construct && attach && destroy);
+    HDC screen=GetDC(NULL);BITMAPINFO info;bitmap_info(&info,2,2);
+    DWORD colors[]={0x102030,0x407080,0x908010,0x352050},got[4];
+    for(int i=0;i<8;++i){
+        DWORD object[10]={0};construct(object);HBITMAP device=CreateCompatibleBitmap(screen,2,2);
+        CHECK(device && blit_pixels(screen,device,2,2,(BYTE*)colors,2,2));
+        attach(object,device,1);
+        CHECK(PTR(object,0x10)==device && GetDIBits(screen,device,0,2,got,&info,DIB_RGB_COLORS)==2);
+        for(int pixel=0;pixel<4;++pixel)CHECK((got[pixel]&0xffffff)==colors[pixel]);
+        destroy(object);CHECK(!PTR(object,0x10) && !GetObjectType(device));
+    }
+    ReleaseDC(NULL,screen);return 0;
+}
 static int check_digest_revision(void){
     WCHAR path[MAX_PATH];CHECK(GetTempFileNameW(qaRoot,L"cel",0,path));
     BYTE before[32],after[32],actual[32];FILETIME original;DWORD written=0;
@@ -104,6 +135,6 @@ int wmain(int argc,wchar_t** argv){
     if(argc!=3)return 2;
     DWORD n=GetFullPathNameW(argv[2],MAX_PATH,qaRoot,NULL);
     if(!n||n>=MAX_PATH-120||GetFileAttributesW(qaRoot)==INVALID_FILE_ATTRIBUTES)return 2;
-    if(check_notice()||check_digest_revision())return 1;
+    if(check_attached_playback_bitmap()||check_playback_block()||check_notice()||check_digest_revision())return 1;
     return check_live(argv[1]);
 }

@@ -7,7 +7,7 @@ if($ReleaseDll){
     if((Get-FileHash -LiteralPath $ReleaseDll).Hash -ne $manifest.dll){throw 'Original motion release DLL hash mismatch'}
     Copy-Item -LiteralPath $ReleaseDll -Destination $module -Force
 }else{
-    & $Zig cc -target x86-windows-gnu -O2 -shared -s (Join-Path $PSScriptRoot 'src/engine.c') -o $module -lgdi32 -luser32 -ladvapi32 -lcabinet
+    & $Zig cc -target x86-windows-gnu -O2 -shared -s (Join-Path $PSScriptRoot 'src/engine.c') (Join-Path $PSScriptRoot 'third_party/lz4/lz4.c') -o $module -lgdi32 -luser32 -ladvapi32 -lcabinet
     if($LASTEXITCODE){throw 'Renderer build failed'}
     # Zig 0.13 stamps the linked image; normalize it for reproducible package identity.
     $image=[IO.File]::ReadAllBytes($module)

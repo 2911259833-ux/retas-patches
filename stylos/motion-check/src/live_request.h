@@ -9,7 +9,7 @@ static BOOL request_live_pixels(void* bp,HANDLE* mapping,BYTE** view){
     else if(s->bg){
         completedBg=s->bg;completedBgResult=finish_saved(s);
     }
-    if(!connect_service())goto done;
+    if(!connect_service(NULL))goto done;
     DWORD size=(DWORD)f->fullw*f->fullh*4;WCHAR name[100];
     surface_name(name,GetCurrentProcessId(),s->session,f->snapshot);
     surface=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,size,name);
@@ -21,7 +21,7 @@ static BOOL request_live_pixels(void* bp,HANDLE* mapping,BYTE** view){
     for(unsigned i=0;i<f->nsources;++i){
         wcscpy(r->sources[i],f->sources[i].path);memcpy(r->digests[i],f->sources[i].id,32);r->dirty[i]=f->sources[i].paint!=NULL;
     }
-    if(!submit_request(MotionLive))goto done;
+    if(!submit_request(MotionLive,NULL))goto done;
     report_progress(NoticeLive,f->frame+1,0,f->nsources,0);
     if(IsWindow(progressLabel)){paint_progress(progressLabel,0,0,0);UpdateWindow(progressLabel);}
     HANDLE events[]={s->done,s->process};

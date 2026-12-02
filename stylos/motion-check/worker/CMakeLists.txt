@@ -16,7 +16,7 @@ target_compile_definitions(stylos_frame_core PRIVATE RETAS_HAS_NATIVE_IMAGE_CODE
 set_source_files_properties(rebuild/src/io/batch_image_codec.cpp rebuild/src/io/batch_image_native.c
     PROPERTIES COMPILE_DEFINITIONS RETAS_RENDER_ALLOCATOR=1)
 target_link_libraries(stylos_frame_core PUBLIC ZLIB::ZLIB PNG::PNG JPEG::JPEG bcrypt shlwapi shell32 ole32 gdi32)
-add_executable(StylosRender64 main.cpp memory.cpp)
+add_executable(StylosRender64 main.cpp ../third_party/lz4/lz4.c ../../background-tasks/memory.cpp)
 target_link_libraries(StylosRender64 PRIVATE stylos_frame_core advapi32 uuid psapi)
 if(MSVC)
     set_property(TARGET stylos_frame_core StylosRender64 PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

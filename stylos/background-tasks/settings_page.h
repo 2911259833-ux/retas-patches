@@ -1,7 +1,7 @@
 // Dialog controls owned by the motion-check plugin.
 #include <shlobj.h>
 #include "settings_ids.h"
-#include "render_settings.h"
+#include "resources.h"
 
 static void motion_space(HWND w){
     WCHAR path[MAX_PATH],label[196];ULARGE_INTEGER available;
@@ -38,11 +38,11 @@ static INT_PTR CALLBACK motion_page(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetDlgItemTextW(w,MOTION_PATH,path);
     }
     if(LOWORD(wp)==MOTION_BROWSE){
-        BROWSEINFOW bi={0};bi.hwndOwner=w;bi.lpszTitle=L"选择动检缓存的上级文件夹";
+        BROWSEINFOW bi={0};bi.hwndOwner=w;bi.lpszTitle=L"选择后台任务缓存的上级文件夹";
         bi.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE;
         PIDLIST_ABSOLUTE id=SHBrowseForFolderW(&bi);
         if(id){WCHAR path[MAX_PATH];if(SHGetPathFromIDListW(id,path)){
-            if(wcslen(path)>=MAX_PATH-120)MessageBoxW(w,L"缓存路径太长。请选择较短的文件夹路径。",L"动检预渲染",MB_ICONINFORMATION);
+            if(wcslen(path)>=MAX_PATH-120)MessageBoxW(w,L"缓存路径太长。请选择较短的文件夹路径。",L"后台任务",MB_ICONINFORMATION);
             else SetDlgItemTextW(w,MOTION_PATH,path);
         }CoTaskMemFree(id);}
     }
@@ -62,12 +62,12 @@ static BOOL read_motion_page(HWND w,const RenderSettings* original,RenderSetting
             (s.directory[0]==L'\\'&&s.directory[1]==L'\\'));
     }
     if(!ok||!valid_render_settings(&s)){
-        MessageBoxW(w,L"线程数须为 0–64，空闲时间 1–3600 秒，内存 128–65536 MiB，磁盘 128–1048576 MiB。请选择已有文件夹。",L"动检预渲染",MB_OK|MB_ICONINFORMATION);return FALSE;}
+        MessageBoxW(w,L"线程数须为 0–64，空闲时间 1–3600 秒，内存 128–65536 MiB，磁盘 128–1048576 MiB。请选择已有文件夹。",L"后台任务",MB_OK|MB_ICONINFORMATION);return FALSE;}
     *draft=s;
     if(!memcmp(&s,original,sizeof(s)))return TRUE;
     WCHAR dir[MAX_PATH],probe[MAX_PATH];
     if(!ensure_render_cache(&s,dir)||!GetTempFileNameW(dir,L"rtp",0,probe)){
-        MessageBoxW(w,L"无法在所选位置创建或写入 StylosMotionRender 文件夹。",L"动检预渲染",MB_OK|MB_ICONINFORMATION);return FALSE;}
+        MessageBoxW(w,L"无法在所选位置创建或写入 StylosMotionRender 文件夹。",L"后台任务",MB_OK|MB_ICONINFORMATION);return FALSE;}
     DeleteFileW(probe);
     return TRUE;
 }

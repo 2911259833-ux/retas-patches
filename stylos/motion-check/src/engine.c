@@ -23,7 +23,7 @@ typedef void(THIS *BmpCreate)(void*,HWND,int,int,int,int,int);
 typedef void(THIS *DestroyBitmap)(void*);
 typedef void(THIS *Dispose)(void*,int);
 typedef void*(THIS *Probe)(void*,int,int,int,int,int,int,int,void*);
-#include "frame_cache.h"
+#include "playback_block.h"
 #include "cache_space.h"
 static BOOL native_path(void* obj,wchar_t path[MAX_PATH]){
     char raw[8192]={0};CALLPTR(0x9cfe94,PathText)(obj,raw);
@@ -42,6 +42,7 @@ static void trace(const char* type,int frame,int value){
     DWORD wrote;WriteFile(f,line,n,&wrote,0);CloseHandle(f);
 }
 EXPORT int __cdecl Background(void){return 0;}
+static __thread BOOL measurePlayback;
 static BOOL wine_runtime(void){
     return GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version")!=NULL;
 }
@@ -67,10 +68,16 @@ typedef struct {
 } DrawingDigest;
 static __thread DrawingDigest drawingDigests[512];
 static __thread unsigned nextDigest;
+#include "drawing_snapshot.h"
 static BOOL playback_digest(const WCHAR* path,BYTE digest[32]){
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,
                             OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,NULL);
     if(file==INVALID_HANDLE_VALUE)return file_digest(path,digest);
+    if(wine_runtime()){
+        BOOL ok=snapshot_digest(file,path,digest);
+        if(!ok && SetFilePointer(file,0,NULL,FILE_BEGIN)!=INVALID_SET_FILE_POINTER)ok=digest_handle(file,digest);
+        CloseHandle(file);return ok;
+    }
     BY_HANDLE_FILE_INFORMATION info;
     union {USN_RECORD record;BYTE buffer[4096];} data;
     DWORD got=0;
@@ -111,6 +118,14 @@ EXPORT void __cdecl TrackCel(void* doc){
 }
 EXPORT void __cdecl UntrackCel(void* doc){
     OpenCel** pp=&cel_list;while(*pp){if((*pp)->doc==doc){OpenCel* e=*pp;*pp=e->next;free(e);return;}pp=&(*pp)->next;}
+}
+static BOOL open_drawing_changed(void){
+    typedef int(THIS *Modified)(void*);
+    for(OpenCel* n=cel_list;n;n=n->next){
+        void *doc=n->doc;
+        if(doc && PTR(doc,0)==(void*)0x9d85f4 && ((Modified)(*(void***)doc)[14])(doc))return TRUE;
+    }
+    return FALSE;
 }
 static void* dirty_cel(const wchar_t* path,void* except){
     wchar_t name[MAX_PATH];typedef int(THIS *Modified)(void*);
@@ -158,7 +173,6 @@ static BOOL unchanged(void){
 }
 
 // Stylos ships this cdecl zlib ABI. Wine's cabinet.dll exports compression stubs.
-typedef int (__cdecl *ZlibCompress)(BYTE*,DWORD*,const BYTE*,DWORD,int);
 typedef int (__cdecl *ZlibExpand)(BYTE*,DWORD*,const BYTE*,DWORD);
 static FARPROC host_zlib(const char* name){
     HMODULE zlib=GetModuleHandleW(L"zlib.dll");
@@ -170,8 +184,24 @@ static __thread BOOL log_size;
 static BOOL display_pixels(void* bp,void* bitmap,const BYTE* data,int width,int height){
     Frame* f=&current;if(log_size){trace("display-size",f->w,f->h);trace("source-size",f->fullw,f->fullh);log_size=FALSE;}
     HWND window=PTR(PTR(bp,-0x1c),8);
+    if(wine_runtime() && width==f->w && height==f->h){
+        // Wine's device bitmap upload avoids dirty-page tracking on a large DIB section.
+        typedef void(THIS *Attach)(void*,HBITMAP,int);
+        static Attach attach;
+        if(!attach)attach=(Attach)GetProcAddress(GetModuleHandleW(L"rcwCmn.dll"),"?Attach@RCBitmap@@QAEXPAUHBITMAP__@@H@Z");
+        HDC screen=GetDC(window);
+        HBITMAP surface=screen && attach?CreateCompatibleBitmap(screen,width,height):NULL;
+        BITMAP device;
+        BOOL uploaded=surface && GetObjectW(surface,sizeof device,&device)==sizeof device &&
+            device.bmPlanes==1 && device.bmBitsPixel==32 &&
+            blit_pixels(screen,surface,width,height,data,width,height);
+        if(screen)ReleaseDC(window,screen);
+        if(uploaded){attach(bitmap,surface,1);return TRUE;} // RCBitmap takes ownership.
+        if(surface)DeleteObject(surface);
+    }
     CALLPTR(0x9d011c,BmpCreate)(bitmap,window,f->w,f->h,32,1,0);
-    HBITMAP bm=PTR(bitmap,0x10);HDC dc=GetDC(window);
+    HBITMAP bm=PTR(bitmap,0x10);
+    HDC dc=GetDC(window);
     BOOL ok=blit_pixels(dc,bm,f->w,f->h,data,width,height);
     if(dc)ReleaseDC(window,dc);if(!ok&&bm)CALLPTR(0x9cfa00,DestroyBitmap)(bitmap);
     return ok;
@@ -181,9 +211,16 @@ static BOOL load_frame(void* bp,void* bitmap,const WCHAR* path,int width,int hei
     HANDLE fd=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,0,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,0);
     if(fd==INVALID_HANDLE_VALUE)return FALSE;
     Header h;LARGE_INTEGER fileSize;BYTE *blob=0,*pixels=0;BOOL ok=FALSE;DECOMPRESSOR_HANDLE z=0;
-    if(!GetFileSizeEx(fd,&fileSize)||!getall(fd,&h,sizeof(h))||(h.magic!=FrameXpress&&h.magic!=FrameZlib)||h.w!=(DWORD)width||h.h!=(DWORD)height||!h.size||h.size>(h.magic==FrameZlib?size+(size>>12)+(size>>14)+(size>>25)+13:size+65536)||fileSize.QuadPart!=sizeof(h)+h.size)goto done;
+    if(!GetFileSizeEx(fd,&fileSize)||!getall(fd,&h,sizeof(h))||h.w!=(DWORD)width||h.h!=(DWORD)height||!h.size||fileSize.QuadPart!=sizeof(h)+h.size)goto done;
+    if(h.magic==FrameLz4){
+        if(!playback_block_size(size,h.size))goto done;
+    }else if(h.magic==FrameZlib){
+        if(h.size>size+(size>>12)+(size>>14)+(size>>25)+13)goto done;
+    }else if(h.magic!=FrameXpress||h.size>size+65536)goto done;
     blob=malloc(h.size);pixels=malloc(size);if(!blob||!pixels||!getall(fd,blob,h.size))goto done;
-    if(h.magic==FrameZlib){
+    if(h.magic==FrameLz4){
+        if(!decode_playback_block(&h,blob,pixels,size))goto done;
+    }else if(h.magic==FrameZlib){
         ZlibExpand expand=(ZlibExpand)host_zlib("uncompress");
         DWORD length=size;
         if(!expand||expand(pixels,&length,blob,h.size)!=0||length!=size)goto done;
@@ -192,7 +229,7 @@ static BOOL load_frame(void* bp,void* bitmap,const WCHAR* path,int width,int hei
         if(wine_runtime()||!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,0,&z)
            ||!Decompress(z,blob,h.size,pixels,size,&length)||length!=size)goto done;
     }
-    BYTE sum[32];if(!sha(pixels,size,sum)||memcmp(sum,h.digest,32))goto done;
+    BYTE sum[32];if(h.magic!=FrameLz4 && (!sha(pixels,size,sum)||memcmp(sum,h.digest,32)))goto done;
     ok=display_pixels(bp,bitmap,pixels,width,height);
 done:
     if(z)CloseDecompressor(z);free(blob);free(pixels);CloseHandle(fd);return ok;
@@ -200,16 +237,61 @@ done:
 static __thread void* live_slots[128];
 static __thread unsigned live_count;
 static __thread void* slot_base;
-EXPORT void __cdecl NewPlayback(void){live_count=0;log_size=TRUE;}
+static __thread ULONGLONG deviceBudget;
+
+// Stylos assigns one bitmap slot to each distinct exposure for a modal playback.
+struct PlaybackMatch {
+    void *doc,*slots;
+    int slot, frame, width, height, fullWidth, fullHeight;
+    int background,bank,darken,shadow,all;
+    LONG generation,sceneRevision;
+};
+typedef struct {
+    struct PlaybackMatch match;
+    WCHAR path[MAX_PATH];
+    int width,height;
+} PlaybackSlot;
+static __thread PlaybackSlot prepared[256];
+static void remember_frame(PlaybackSlot *slot,const struct PlaybackMatch *match,
+                           const WCHAR *path,int width,int height){
+    if(current.dirtySheet || current.live || current.missing)return;
+    slot->match=*match;wcscpy(slot->path,path);slot->width=width;slot->height=height;
+}
+EXPORT void __cdecl NewPlayback(void){
+    live_count=0;log_size=TRUE;memset(prepared,0,sizeof prepared);
+    measurePlayback=GetEnvironmentVariableW(L"STYLOS_RENDER_TRACE",NULL,0)>0;
+    RenderSettings config=render_settings();
+    MEMORYSTATUSEX memory={sizeof memory};
+    deviceBudget=64ull<<20;
+    if(GlobalMemoryStatusEx(&memory)){
+        ULONGLONG configured=(ULONGLONG)config.memory_mib<<20;
+        ULONGLONG room=memory.ullAvailVirtual>(384ull<<20)?memory.ullAvailVirtual-(384ull<<20):0;
+        deviceBudget=max(deviceBudget,min(room,min(configured,memory.ullAvailPhys/4)));
+    }
+}
 static void track_slot(void* bp,void* bitmap,int w,int h){
     if(slot_base!=PTR(bp,-0x78)){slot_base=PTR(bp,-0x78);live_count=0;}
     if(!PTR(bitmap,0x10))return;
-    unsigned budget=64u*1024u*1024u;
-    unsigned max=budget/((unsigned)w*h*4);if(max<2)max=2;if(max>128)max=128;
+    ULONGLONG bytes=(ULONGLONG)w*h*4,budget=64ull<<20;
+    DIBSECTION section;
+    if(wine_runtime() && GetObjectW(PTR(bitmap,0x10),sizeof section,&section)==sizeof(BITMAP)){
+        MEMORYSTATUSEX memory={sizeof memory};
+        if(GlobalMemoryStatusEx(&memory)){
+            if(memory.ullAvailVirtual<(256ull<<20) || memory.ullAvailPhys<(512ull<<20)){
+                unsigned keep=max(live_count,2u);
+                if(memory.ullAvailVirtual<(96ull<<20) || memory.ullAvailPhys<(128ull<<20))keep=max(2u,keep/2);
+                deviceBudget=min(deviceBudget,bytes*keep);
+            }
+            budget=max(budget,deviceBudget);
+        }
+    }
+    unsigned limit=(unsigned)min(128ull,max(2ull,budget/bytes));
     for(unsigned i=0;i<live_count;i++)if(live_slots[i]==bitmap)return;
-    if(live_count>=max){
-        trace("evict",current.frame,(int)live_count);CALLPTR(0x9cfa00,DestroyBitmap)(live_slots[0]);
-        memmove(live_slots,live_slots+1,(live_count-1)*sizeof(void*));live_count--;
+    // Playback scans cyclically. Keep the already prepared prefix and rotate
+    // the overflow slot; FIFO would discard every exposure on every lap.
+    while(live_count>=limit){
+        trace("evict",current.frame,(int)live_count);
+        CALLPTR(0x9cfa00,DestroyBitmap)(live_slots[--live_count]);
     }
     live_slots[live_count++]=bitmap;
 }
@@ -227,7 +309,17 @@ static int begin_frame(void* bp,void* bitmap){
     f->w=V(bp,-0x2c);f->h=V(bp,-0x28);f->frame=frame;
     f->fullw=V(bp,-0x50);f->fullh=V(bp,-0x4c);f->all=V(bp,-0xa8);
     if(f->fullw<1||f->fullh<1||f->fullw>20000||f->fullh>20000||(uint64_t)f->fullw*f->fullh>64*1024*1024)return 0;
-    if(f->w<=0||f->h<=0||(uint64_t)f->w*f->h>64*1024*1024 || !hash_init(&f->key))return 0;
+    if(f->w<=0||f->h<=0||(uint64_t)f->w*f->h>64*1024*1024)return 0;
+    struct PlaybackMatch match={doc,PTR(bp,-0x78),slot,frame,f->w,f->h,f->fullw,f->fullh,
+        V(bp,-0xe0),*(WORD*)((char*)bp-0xa0),V(bp,-0xc4),V(bp,-0xd8),f->all,
+        InterlockedCompareExchange(&contentRevision,0,0),InterlockedCompareExchange(&revision,0,0)};
+    PlaybackSlot *saved=&prepared[(unsigned)slot%ARRAYSIZE(prepared)];
+    if(!f->dirtySheet && saved->path[0] && !memcmp(&saved->match,&match,sizeof match) && !open_drawing_changed() &&
+       load_frame(bp,bitmap,saved->path,saved->width,saved->height)){
+        track_slot(bp,bitmap,f->w,f->h);trace("playback-hit",frame,slot);return 1;
+    }
+    saved->path[0]=0;
+    if(!hash_init(&f->key))return 0;
     f->valid=TRUE;
     append_file(path);
     // Include the saved scene description and image-affecting drawing preferences.
@@ -263,11 +355,13 @@ static int begin_frame(void* bp,void* bitmap){
         worker_frame_name(content,name);
         BOOL scaled=scaled_frame_path(dir,content,f,scaledPath);
         if(scaled&&load_frame(bp,bitmap,scaledPath,f->w,f->h)){
+            remember_frame(saved,&match,scaledPath,f->w,f->h);
             track_slot(bp,bitmap,f->w,f->h);trace("display-hit",frame,slot);return 1;
         }
         BOOL hit=!f->live&&swprintf(fullPath,MAX_PATH,L"%ls\\%ls",dir,name)>=0&&load_frame(bp,bitmap,fullPath,f->fullw,f->fullh);
         if(hit||live_frame(bp,bitmap)){
             if(scaled)queue_bitmap(scaledPath,bitmap);
+            if(hit)remember_frame(saved,&match,fullPath,f->fullw,f->fullh);
             track_slot(bp,bitmap,f->w,f->h);trace(hit?"content-hit":"ipc-hit",frame,slot);return 1;
         }
     }
@@ -284,26 +378,15 @@ EXPORT int __cdecl BeginFrame(void* bp,void* bitmap){
 typedef struct {wchar_t path[MAX_PATH];int w,h,frame;DWORD size;BYTE* pixels;} WriteTask;
 static volatile LONG queued;
 static void publish(const WriteTask* task){
-    COMPRESSOR_HANDLE compressor=NULL;BYTE* packed=NULL;SIZE_T cap=0,n=0;
-    Header h={FrameXpress,task->w,task->h,0,{0}};
+    Header h={FrameLz4,task->w,task->h,0,{0}};
     wchar_t root[MAX_PATH];ULARGE_INTEGER freeBytes;
     if(!cache_dir(root)||_wcsnicmp(root,task->path,wcslen(root))||task->path[wcslen(root)]!=L'\\'||!GetDiskFreeSpaceExW(root,&freeBytes,0,0)||freeBytes.QuadPart<128ULL*1024*1024+task->size)return;
-    if(!sha(task->pixels,task->size,h.digest))goto done;
-    if(wine_runtime()){
-        ZlibCompress compress=(ZlibCompress)host_zlib("compress2");
-        DWORD length=task->size+65536;
-        if(!compress||!(packed=malloc(length))||compress(packed,&length,task->pixels,task->size,1)!=0)goto done;
-        h.magic=FrameZlib;n=length;
-    }else{
-        if(!CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,0,&compressor))goto done;
-        Compress(compressor,task->pixels,task->size,NULL,0,&cap);
-        if(!cap||cap>task->size+65536||!(packed=malloc(cap)))goto done;
-        if(!Compress(compressor,task->pixels,task->size,packed,cap,&n))goto done;
-    }
-    h.size=(DWORD)n;
-    if(store_cache_file(root,task->path,&h,sizeof(h),packed,(DWORD)n))trace("stored",task->frame,(int)n);
-done:
-    if(compressor)CloseCompressor(compressor);free(packed);
+    int capacity=LZ4_compressBound((int)task->size);
+    BYTE *packed=capacity?malloc(capacity):NULL;
+    if(packed && encode_playback_block(&h,task->pixels,task->size,packed,capacity) &&
+       store_cache_file(root,task->path,&h,sizeof(h),packed,h.size,render_settings().disk_mib))
+        trace("stored",task->frame,(int)h.size);
+    free(packed);
 }
 static VOID CALLBACK write_later(PTP_CALLBACK_INSTANCE ctx,void* ptr){
     WriteTask* task=ptr;publish(task);free(task->pixels);free(task);InterlockedDecrement(&queued);

@@ -23,11 +23,23 @@ def snapshot(cache):
             files[file.name] = digest
         elif file.suffix == ".frm":
             magic, width, height, size, digest = struct.unpack_from("<4I32s", data)
-            pixels = zlib.decompress(data[48:])
-            if (magic != 0x5A525053 or size != len(data) - 48 or len(pixels) != 4 * width * height
-                    or hashlib.sha256(pixels).digest() != digest):
-                raise ValueError(f"Invalid cached frame: {file.name}")
-            files[file.name] = (width, height, digest)
+            payload = data[48:]
+            if size != len(payload):
+                raise ValueError(f"Truncated frame: {file.name}")
+            if magic == 0x34525053:
+                import lz4.block
+                if hashlib.sha256(payload).digest() != digest:
+                    raise ValueError(f"Invalid playback checksum: {file.name}")
+                pixels = lz4.block.decompress(payload, uncompressed_size=4 * width * height)
+            elif magic == 0x5A525053:
+                pixels = zlib.decompress(payload)
+                if hashlib.sha256(pixels).digest() != digest:
+                    raise ValueError(f"Invalid pixel checksum: {file.name}")
+            else:
+                raise ValueError(f"Unknown frame encoding: {file.name}")
+            if len(pixels) != 4 * width * height:
+                raise ValueError(f"Invalid frame dimensions: {file.name}")
+            files[file.name] = (width, height, hashlib.sha256(pixels).digest())
     return files
 
 

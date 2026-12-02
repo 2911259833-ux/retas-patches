@@ -28,7 +28,7 @@ static BOOL abandoned_cache_temp(const WCHAR* name){
     if(!process)return GetLastError()==ERROR_INVALID_PARAMETER;
     BOOL gone=WaitForSingleObject(process,0)==WAIT_OBJECT_0;CloseHandle(process);return gone;
 }
-static BOOL cache_trim(const WCHAR* dir,ULONGLONG limit,ULONGLONG incoming){
+static BOOL cache_trim(const WCHAR* dir,ULONGLONG limit,ULONGLONG incoming,const WCHAR* replacing){
     if(incoming>limit)return FALSE;
     WCHAR pattern[MAX_PATH];if(swprintf(pattern,MAX_PATH,L"%ls\\*",dir)<0)return FALSE;
     WIN32_FIND_DATAW f;HANDLE it=FindFirstFileW(pattern,&f);
@@ -36,6 +36,7 @@ static BOOL cache_trim(const WCHAR* dir,ULONGLONG limit,ULONGLONG incoming){
     MotionCacheEntry* entries=NULL;size_t count=0,capacity=0;ULONGLONG total=0;BOOL ok=TRUE;
     do{
         if(f.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))continue;
+        if(replacing && !_wcsicmp(f.cFileName,replacing))continue;
         ULONGLONG bytes=((ULONGLONG)f.nFileSizeHigh<<32)|f.nFileSizeLow;
         if(!cache_filename(f.cFileName)){
             if(abandoned_cache_temp(f.cFileName)&&swprintf(pattern,MAX_PATH,L"%ls\\%ls",dir,f.cFileName)>=0&&!DeleteFileW(pattern))total+=bytes;
@@ -68,11 +69,12 @@ static HANDLE cache_lock(void){
     if(wait==WAIT_OBJECT_0||wait==WAIT_ABANDONED)return lock;
     CloseHandle(lock);return NULL;
 }
-static BOOL store_cache_file(const WCHAR* dir,const WCHAR* dest,const void* header,DWORD hs,const void* data,DWORD size){
+static BOOL store_cache_file(const WCHAR* dir,const WCHAR* dest,const void* header,DWORD hs,const void* data,DWORD size,DWORD disk_mib){
     WCHAR temp[MAX_PATH];if(swprintf(temp,MAX_PATH,L"%ls.%lu.%lu.tmp",dest,(unsigned long)GetCurrentProcessId(),(unsigned long)GetCurrentThreadId())<0)return FALSE;
     HANDLE lock=cache_lock();if(!lock)return FALSE;
-    RenderSettings cfg=render_settings();
-    BOOL ok=cache_trim(dir,((ULONGLONG)cfg.disk_mib)<<20,(ULONGLONG)hs+size);
+    const WCHAR *leaf=dest+wcslen(dest);
+    while(leaf>dest && leaf[-1]!=L'\\' && leaf[-1]!=L'/')--leaf;
+    BOOL ok=cache_trim(dir,((ULONGLONG)disk_mib)<<20,(ULONGLONG)hs+size,leaf);
     if(ok){
         HANDLE file=CreateFileW(temp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
         ok=file!=INVALID_HANDLE_VALUE;

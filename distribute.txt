@@ -2,6 +2,7 @@
 plugin-manager : on
 retas-devkit : on
 
+background-tasks : on
 modifier-manager : on
 brush-resize : on
 hold-rotate-eraser : on

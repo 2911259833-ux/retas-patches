@@ -4,7 +4,7 @@
 #include <wchar.h>
 #include <string.h>
 
-enum {FrameXpress = 0x33525053, FrameZlib = 0x5a525053, MaxFrameInputs = 128};
+enum {FrameLz4 = 0x34525053, FrameXpress = 0x33525053, FrameZlib = 0x5a525053, MaxFrameInputs = 128};
 typedef struct {DWORD magic,w,h,size;BYTE digest[32];} Header;
 typedef struct { HCRYPTPROV provider; HCRYPTHASH hash; } Digest;
 static BOOL hash_init(Digest* d){

@@ -1,49 +1,33 @@
 #pragma once
 #include <commctrl.h>
 #include "motion_ipc.h"
+#include "../../../retas-devkit/background_tasks.h"
+static const RetasBackgroundTasks *tasks;
+static DWORD taskTicket; /* owned by monitor; notice updates use serviceLock */
+
 
 enum { NoticeIdle,NoticeStarting,NoticeRunning,NoticeDone,NoticeCancelled,NoticeFailed,NoticeLive,NoticeLiveDone };
 typedef struct {LONG kind,done,total,hits,native;ULONGLONG time;} RenderNotice;
 static RenderNotice notice,completedNotice;
 static SRWLOCK noticeLock=SRWLOCK_INIT;
 static HWND progressLabel;
-static int hostFirstEdge,progressFirstEdge=-1;
-
-static int status_text_width(HWND window,const WCHAR* text){
-    HDC dc=GetDC(window);if(!dc)return 0;
-    HFONT font=(HFONT)SendMessageW(window,WM_GETFONT,0,0);
-    HGDIOBJ previous=font?SelectObject(dc,font):NULL;
-    SIZE size={0};GetTextExtentPoint32W(dc,text,(int)wcslen(text),&size);
-    if(previous)SelectObject(dc,previous);ReleaseDC(window,dc);
-    return size.cx;
+// A command-line sheet can attach the standalone label before plugin init.
+EXPORT void __cdecl BindBackgroundTasks(const RetasBackgroundTasks *service){
+    tasks=service;
+    if(IsWindow(progressLabel)){KillTimer(progressLabel,1);DestroyWindow(progressLabel);progressLabel=NULL;}
 }
+#include "../../background-tasks/status_pane.h"
 
-// Grow the native first part along with the label, so the next host message
-// starts after the progress text. Restore the host's edge when the label hides.
-static void fit_progress_pane(HWND bar,int width){
-    int edges[256];
-    LRESULT count=SendMessageW(bar,SB_GETPARTS,ARRAYSIZE(edges),(LPARAM)edges);
-    if(count<2||count>ARRAYSIZE(edges)||edges[0]<0){progressFirstEdge=-1;return;}
-    if(edges[0]!=progressFirstEdge)hostFirstEdge=edges[0];
-    int wanted=hostFirstEdge;
-    if(width>hostFirstEdge){
-        RECT client;GetClientRect(bar,&client);
-        int end=edges[1]<0?client.right:min(edges[1],client.right);
-        WCHAR next[256];LRESULT info=SendMessageW(bar,SB_GETTEXTLENGTHW,1,0);
-        int reserve=max(0,(end-hostFirstEdge)/2);
-        if(!(HIWORD(info)&SBT_OWNERDRAW)&&LOWORD(info)<ARRAYSIZE(next)){
-            next[0]=0;SendMessageW(bar,SB_GETTEXTW,1,(LPARAM)next);
-            reserve=status_text_width(bar,next)+8;
-            if(SendMessageW(bar,SB_GETICON,1,0)>0)reserve+=GetSystemMetrics(SM_CXSMICON);
-        }
-        wanted=max(hostFirstEdge,min(width,end-reserve));
-    }
-    if(wanted!=edges[0]){
-        edges[0]=wanted;
-        if(SendMessageW(bar,SB_SETPARTS,count,(LPARAM)edges))progressFirstEdge=wanted;
-    }
-}
 static void report_progress(LONG kind,LONG done,LONG total,LONG hits,LONG native){
+    if(tasks){
+        if(kind==NoticeRunning || kind==NoticeDone){
+            WCHAR detail[140];
+            swprintf(detail,140,L"%ls  %ld / %ld   缓存命中 %ld   原生回退 %ld",
+                kind==NoticeDone?L"已完成":L"渲染",done,total,hits,native);
+            tasks->progress((DWORD)InterlockedCompareExchange((volatile LONG*)&taskTicket,0,0),done,total,detail);
+        }
+        return;
+    }
     AcquireSRWLockExclusive(&noticeLock);
     notice=(RenderNotice){kind,done,total,hits,native,GetTickCount64()};
     if(kind==NoticeStarting)completedNotice=(RenderNotice){0};
@@ -96,10 +80,11 @@ static BOOL CALLBACK attach_bar(HWND bar,LPARAM unused){
 }
 static BOOL CALLBACK find_bar(HWND window,LPARAM unused){EnumChildWindows(window,attach_bar,0);return !progressLabel;}
 static void attach_progress(void){
+    if(tasks)return;
     if(!IsWindow(progressLabel)){progressLabel=NULL;EnumThreadWindows(GetCurrentThreadId(),find_bar,0);}
 }
 
-typedef struct {HANDLE process,map,go,done;MotionRequest* r;DWORD session,bg;} HostService;
+typedef struct {HANDLE process,map,go,done;MotionRequest* r;DWORD session,bg;BOOL managed;} HostService;
 static HostService hostService;
 static SRWLOCK serviceLock=SRWLOCK_INIT;
 static LONG serialNumber;
@@ -111,9 +96,9 @@ static void stop_service(void){
     if(s->map)CloseHandle(s->map);if(s->go)CloseHandle(s->go);if(s->done)CloseHandle(s->done);
     memset(s,0,sizeof(*s));
 }
-static BOOL connect_service(void){
+static BOOL connect_service(const TaskBudget *grant){
     HostService* s=&hostService;
-    if(s->process&&WaitForSingleObject(s->process,0)==WAIT_TIMEOUT)return TRUE;
+    if(s->process && s->managed==(grant!=NULL) && WaitForSingleObject(s->process,0)==WAIT_TIMEOUT)return TRUE;
     stop_service();DWORD parent=GetCurrentProcessId();s->session=InterlockedIncrement(&serialNumber);
     WCHAR name[100],exe[MAX_PATH],cmd[2*MAX_PATH];
     ipc_name(name,parent,s->session,L"ctl");
@@ -127,34 +112,62 @@ static BOOL connect_service(void){
     WCHAR* leaf=wcsrchr(exe,L'\\');if(!leaf||leaf-exe>=MAX_PATH-20)goto fail;
     wcscpy(leaf,L"\\StylosRender64.exe");
     swprintf(cmd,2*MAX_PATH,L"\"%ls\" --serve %lu %lu",exe,(unsigned long)parent,(unsigned long)s->session);
+    if(grant){
+        size_t used=wcslen(cmd);
+        if(swprintf(cmd+used,ARRAYSIZE(cmd)-used,L" %lu %lu %lu",grant->threads,grant->memory_mib,grant->disk_mib)<0)goto fail;
+    }
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={0};
     if(!CreateProcessW(exe,cmd,NULL,NULL,FALSE,CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,NULL,NULL,&si,&pi))goto fail;
-    CloseHandle(pi.hThread);s->process=pi.hProcess;return TRUE;
+    CloseHandle(pi.hThread);s->process=pi.hProcess;s->managed=grant!=NULL;return TRUE;
 fail:stop_service();return FALSE;
 }
-static BOOL submit_request(DWORD command){
+static BOOL submit_request(DWORD command,const TaskBudget *grant){
     HostService* s=&hostService;
     s->r->version=MotionIpcVersion;s->r->command=command;
     s->r->cel_hits=s->r->cel_renders=s->r->paints=0;
     s->r->total=s->r->completed=s->r->cached=s->r->fallback=s->r->success=0;
-    if(!cache_dir(s->r->cache))return FALSE;
+    if(grant){
+        RenderSettings settings={0};wcscpy(settings.directory,grant->directory);
+        if(!ensure_render_cache(&settings,s->r->cache))return FALSE;
+    }else if(!cache_dir(s->r->cache))return FALSE;
     ResetEvent(s->done);return SetEvent(s->go);
 }
-static DWORD start_renderer(const wchar_t* sheet){
+// The monitor keeps its own process handle while a grant is outstanding.
+static void retire_renderer(HANDLE *owner){
+    if(!*owner)return;
+    AcquireSRWLockExclusive(&serviceLock);
+    if(hostService.process && GetProcessId(*owner)==GetProcessId(hostService.process))stop_service();
+    ReleaseSRWLockExclusive(&serviceLock);
+    WaitForSingleObject(*owner,INFINITE);CloseHandle(*owner);*owner=NULL;
+}
+static DWORD start_renderer(const wchar_t* sheet,const TaskBudget *grant,HANDLE *owner,DWORD idleRequired,BOOL *deferred){
     DWORD result=0;AcquireSRWLockExclusive(&serviceLock);
-    if(connect_service()){
+    if(grant){
+        if((lastForegroundTick && GetTickCount()-(DWORD)lastForegroundTick<=1500) || idle_ms()<idleRequired){
+            *deferred=TRUE;
+            tasks->set_ready(taskTicket,FALSE);
+            ReleaseSRWLockExclusive(&serviceLock);return 0;
+        }
+        stop_service();
+    }
+    if(connect_service(grant)){
+        if(grant && !DuplicateHandle(GetCurrentProcess(),hostService.process,GetCurrentProcess(),owner,SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,0)){
+            HANDLE failed=hostService.process;hostService.process=NULL;stop_service();
+            TerminateProcess(failed,23);ReleaseSRWLockExclusive(&serviceLock);
+            WaitForSingleObject(failed,INFINITE);CloseHandle(failed);return 0;
+        }
         MotionRequest* r=hostService.r;DWORD n=GetEnvironmentVariableW(L"APPDATA",r->preferences,MAX_PATH);
         const wchar_t tail[]=L"\\CELSYS\\RETAS STUDIO\\Stylos\\2.0\\Preference";
         if(n&&n+sizeof(tail)/sizeof(*tail)<=MAX_PATH){
             wcscat(r->preferences,tail);wcscpy(r->sheet,sheet);
-            if(submit_request(MotionSaved)){
+            if(submit_request(MotionSaved,grant)){
                 result=hostService.bg=InterlockedIncrement(&serialNumber);
                 trace("start-worker",0,GetProcessId(hostService.process));
                 report_progress(NoticeStarting,0,0,0,0);
             }
         }
     }
-    ReleaseSRWLockExclusive(&serviceLock);return result;
+    ReleaseSRWLockExclusive(&serviceLock);if(!result)retire_renderer(owner);return result;
 }
 // Called under serviceLock after the completion event has been signalled.
 static int finish_saved(HostService* s){

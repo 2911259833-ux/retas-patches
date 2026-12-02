@@ -1,0 +1,14 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-BackgroundTasks-x86.zip",
+  "sources": [
+    "stylos/background-tasks/tasks.c",
+    "stylos/background-tasks/preferences.c"
+  ],
+  "resource": "stylos/background-tasks/Pages.rc",
+  "libraries": [
+    "shell32",
+    "ole32",
+    "advapi32"
+  ]
+}
