@@ -44,6 +44,16 @@ static DWORD active_effect(const Profile* p, DWORD tool, DWORD layer,
                            UINT mask) {
   return effect(p, tool, layer, mask, hand_for(p));
 }
+static const RetasHost* runtime;
+static RetasInspectionModifiers inspection_mask;
+static BOOL queried_inspection;
+static UINT claimed(BYTE* view) {
+  if (!queried_inspection) {
+    inspection_mask = runtime->service(RETAS_INSPECTION_MODIFIERS);
+    queried_inspection = TRUE;
+  }
+  return inspection_mask ? inspection_mask(view) : 0;
+}
 static HHOOK keyboardHook;
 static UINT heldSpace;
 static void track_space(const MSG* m) {
@@ -108,6 +118,10 @@ static BYTE* WINAPI selected(BYTE* view) {
   return view ? current_tool() : NULL;
 }
 static DWORD WINAPI resolve(BYTE* view, UINT mask) {
+  // The digit chord still resolves with its original modifiers. Every tool
+  // consumer sees only the modifiers left available for the drawing gesture.
+  if (view && !(mask & NumberRow))
+    mask &= ~claimed(view);
   if (!view || !mask || mask > 31 || editing)
     return ModNative;
   DWORD a = active_effect(&live, num(current_tool(), 0x10),
@@ -183,6 +197,9 @@ static int __cdecl canvas_key(int key) {
   }
   if (lights)
     return resolve(view, mask | NumberRow) == ModLights;
+  unsigned used = claimed(view);
+  unsigned bit = key == VK_MENU ? 4 : key == VK_CONTROL ? 1 : key == VK_SHIFT ? 2 : 8;
+  if (used & bit) return 0;
   DWORD action = resolve(view, mask);
   if (!space_enabled() && (mask & 8) && !lights)
     return originalKey(key);
@@ -484,6 +501,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                    NULL, &key, &bytes) == ERROR_SUCCESS &&
       valid_key(key))
     editKey = key;
+  runtime = h;
   const RetasShortcuts* keys = h->service(RETAS_SHORTCUT_SERVICE);
   RetasToolShortcut shortcut = {SettingsCommand, L"修饰键设置", read_key,
                                 valid_key,       save_key,      0x759};

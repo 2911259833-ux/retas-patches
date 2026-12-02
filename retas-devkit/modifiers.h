@@ -4,6 +4,9 @@
 /* UI-thread service for Stylos 2.6 canvas tools. Mask bits are Ctrl, Shift,
    Alt and Space. A zero action delegates to Stylos. Tool targets are FourCCs.
  */
+// Modifier bits claimed by an active inspection chord for this native view.
+#define RETAS_INSPECTION_MODIFIERS "retas.inspection-modifiers.v1"
+typedef UINT (WINAPI* RetasInspectionModifiers)(BYTE* view);
 #define RETAS_MODIFIERS "retas.modifiers.v1"
 enum {
   ModNative,

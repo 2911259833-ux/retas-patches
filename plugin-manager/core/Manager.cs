@@ -61,7 +61,8 @@ internal sealed class ManagerWindow:Form {
                 if(input.managerUpdate!=null){ConfirmUpdate(input.managerUpdate);return;}
                 var next=draft.Duplicate();foreach(var plugin in input.plugins)engine.Edit(next,plugin,"install");
                 draft=next;RefreshRows();
-                if(input.skipped.Count>0)status.Text="已读取 "+input.plugins.Count+" 个插件。"+input.Notice;
+                var hints=input.plugins.Where(p=>!saved.plugins.ContainsKey(p.id) && !String.IsNullOrWhiteSpace(p.installHint)).Select(p=>p.installHint);
+                status.Text=String.Join(" ",new[]{"已读取 "+input.plugins.Count+" 个插件。"+input.Notice}.Concat(hints));
             }
         });
         Button(bar,enable,"启用",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,draft.enabled.Contains(p.id)?"disable":"enable");RefreshRows();}});
@@ -229,6 +230,7 @@ internal static class Program{
                 if(input.managerUpdate!=null){e.StartMaintenance(input.managerUpdate,false);return 0;}
                 foreach(var p in input.plugins)e.Edit(state,p,"install");
                 if(input.skipped.Count>0)Console.WriteLine(input.Notice);
+                foreach(var p in input.plugins.Where(p=>!previous.plugins.ContainsKey(p.id) && !String.IsNullOrWhiteSpace(p.installHint)))Console.WriteLine(p.installHint);
             }else{
                 if(args.Length!=3)throw new ArgumentException("缺少插件 ID 或组件 ZIP。");
                 e.Edit(state,state.plugins[args[2]],args[0].TrimStart('-'));

@@ -12,7 +12,7 @@ internal sealed class Shortcut {public string command,candidates;public int modi
 internal sealed class Plugin {
     public int schema, order, legacyPage;
     public string id,name,version,host,module,settings,exclusive,managerFeature,backupTitle;
-    public string author;
+    public string author, installHint;
     public string[] files,assets,conflicts,compatibleHosts,tags,authors;
     public Dependency[] requires,optionalRequires;
     public Shortcut[] shortcuts;

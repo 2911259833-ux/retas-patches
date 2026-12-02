@@ -52,6 +52,8 @@ DLL 通过未修饰导出名 `RetasPluginInit` 提供 x86 stdcall 入口。宿�
 - `provide` 和 `service` 允许模块发布、查询带版本的服务名，具体接口由提供方定义。可在消息或绘制回调中查询服务，此时其他模块已完成初始化。
 - 外部工具仍可使用注册窗口消息 `RETAS.Stylos.DevKit.v1` 查询视图。管理器按插件 ID 定位设置页，参数为 `RegisterWindowMessageW(L"RETAS.Stylos.Settings.<id>")`；旧版数值别名保留给相应页面。[消息入口](entries.json)
 
+多胶片画布在 UI 线程提供 `retas.cel-canvas.v1`。会话 ID 与装入票号共同标识目标；移除再加入的胶片收到新票号。工作线程在 UI 线程提交结果，由所属画布接管资源。画布数量、选择、源胶片和内存告警分别按画布维护。[画布服务](cel_canvas.h)
+
 ## 声明地址与所有权
 
 需要修改宿主镜像的包可包含 `layout.json`。单纯使用模块回调的插件可以省略它。管理器从校验过的基线重建启用组合，并在写盘前核对位置和所有权。下面是格式示意；地址和预期字节应由插件作者在支持的宿主版本中验证。
@@ -105,7 +107,7 @@ python image_catalog.py compare reference.json "D:/待比较/Stylos"
 
 `optionalRequires` 与 `requires` 使用相同的 ID、版本区间语法。每个目标在同一清单中只声明一次。缺失、停用、版本不匹配或可选模块初始化失败时，依赖方仍可正常启用。可选关系允许双向声明，不改变宿主补丁组合或必要依赖的顺序。
 
-例如，后台保存声明 `"optionalRequires":[{"id":"motion-check","ranges":[{"minimum":"0.4.0"}]}]`。在 `RetasPluginInit` 内查询 `RETAS_OPTIONAL_DEPENDENCY`，将返回值转为 `RetasWhenOptionalReady`，调用 `when(L"motion-check", ready)`。桥接器在所有模块初始化结束后，于 UI 线程调用匹配项的 `ready(host)`。在回调中查询目标提供的版本化服务。旧桥接器返回 NULL，插件继续独立工作。纯文件插件按启用状态和其必要模块判断。
+例如，后台保存 0.3.1 声明 `"optionalRequires":[{"id":"cel-cache","ranges":[{"minimum":"1.0.0"}]}]`。在 `RetasPluginInit` 内查询 `RETAS_OPTIONAL_DEPENDENCY`，将返回值转为 `RetasWhenOptionalReady`，调用 `when(L"cel-cache", ready)`。桥接器在所有模块初始化结束后，于 UI 线程调用匹配项的 `ready(host)`。在回调中查询目标提供的版本化服务。旧桥接器返回 NULL，插件继续独立工作。纯文件插件按启用状态和其必要模块判断。
 
 ## 注册快捷键
 
