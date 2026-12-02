@@ -14,7 +14,7 @@ internal sealed class Plugin {
     public string id,name,version,host,module,settings,exclusive,managerFeature,backupTitle;
     public string author;
     public string[] files,assets,conflicts,compatibleHosts,tags,authors;
-    public Dependency[] requires;
+    public Dependency[] requires,optionalRequires;
     public Shortcut[] shortcuts;
     [ScriptIgnore] public string hash;
     [ScriptIgnore] public byte[] archive;
@@ -176,7 +176,7 @@ internal static class Packages {
            String.IsNullOrEmpty(p.version) || !Regex.IsMatch(p.version,@"\A\d+\.\d+\.\d+\z") ||
            (p.settings!=null && (p.settings.Length>120 || p.settings.Any(Char.IsControl))) ||
            (p.exclusive!=null && !Id(p.exclusive)))throw new InvalidDataException("插件标识、名称或版本无效。");
-        if(p.requires!=null && p.schema<4)throw new InvalidDataException("前置插件声明需要 schema 4，以避免旧管理器忽略依赖。");
+        if((p.requires!=null || p.optionalRequires!=null) && p.schema<4)throw new InvalidDataException("插件依赖声明需要 schema 4。");
         if(p.compatibleHosts!=null && (p.schema<4 || p.compatibleHosts.Any(h=>h!="stylos-2.5.8-x86" && h!="stylos-2.6.0-x86")))
             throw new InvalidDataException("兼容宿主声明无效。");
         Dependencies.CheckManifest(p);

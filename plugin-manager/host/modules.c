@@ -30,14 +30,55 @@ static BOOL WINAPI provide(const char *name,void *value) {
     return TRUE;
 }
 static const RetasHost api={sizeof(RetasHost),RETAS_PLUGIN_ABI,lookup,provide};
+typedef struct OptionalHook {
+  struct OptionalHook* next;
+  WCHAR section[32], key[96];
+  RetasOptionalReady ready;
+} OptionalHook;
+static OptionalHook* optionalHooks;
+static const WCHAR* loadingSection;
+static DWORD moduleThread;
+static BOOL WINAPI when_optional(const WCHAR* id, RetasOptionalReady ready) {
+  if (GetCurrentThreadId() != moduleThread || !loadingSection || !ready ||
+      !id || !*id || wcslen(id) > 64 ||
+      wcsspn(id, L"abcdefghijklmnopqrstuvwxyz0123456789-") != wcslen(id))
+    return FALSE;
+  OptionalHook* hook = HeapAlloc(GetProcessHeap(), 0, sizeof(*hook));
+  if (!hook)
+    return FALSE;
+  wcscpy(hook->section, loadingSection);
+  wsprintfW(hook->key, L"Optional.%s", id);
+  hook->ready = ready;
+  hook->next = optionalHooks;
+  optionalHooks = hook;
+  return TRUE;
+}
+static BOOL modules_loaded(WCHAR* names) {
+  while (*names) {
+    WCHAR* next = wcschr(names, L',');
+    if (next)
+      *next++ = 0;
+    LoadedPlugin* dep = modules;
+    while (dep && wcscmp(dep->id, names))
+      dep = dep->next;
+    if (!dep)
+      return FALSE;
+    if (!next)
+      break;
+    names = next;
+  }
+  return TRUE;
+}
 
 void LoadModules(void) {
     static BOOL started;
     if(started)return;
     started=TRUE;
+    moduleThread = GetCurrentThreadId();
     extern RetasShortcutsV2 shortcut_api_v2;
     provide(RETAS_SHORTCUT_SERVICE, &shortcut_api_v2.registration);
     provide(RETAS_SHORTCUT_SERVICE_V2, &shortcut_api_v2);
+    provide(RETAS_OPTIONAL_DEPENDENCY, (void*)when_optional);
     WCHAR root[MAX_PATH],ini[MAX_PATH];
     DWORD n=GetModuleFileNameW(NULL,root,MAX_PATH);
     if(!n || n>=MAX_PATH)return;
@@ -63,23 +104,7 @@ void LoadModules(void) {
             section, L"Requires", L"", required, ARRAYSIZE(required), ini);
         if (length == ARRAYSIZE(required) - 1)
           continue;
-        BOOL ready = TRUE;
-        for (WCHAR* start = required; *start;) {
-          WCHAR* end = wcschr(start, L',');
-          if (end)
-            *end = 0;
-          LoadedPlugin* dep = modules;
-          while (dep && wcscmp(dep->id, start))
-            dep = dep->next;
-          if (!dep) {
-            ready = FALSE;
-            break;
-          }
-          if (!end)
-            break;
-          start = end + 1;
-        }
-        if (!ready) {
+        if (!modules_loaded(required)) {
           OutputDebugStringW(L"RETAS: prerequisite unavailable: ");
           OutputDebugStringW(id);
           continue;
@@ -98,16 +123,35 @@ void LoadModules(void) {
         extern void DiscardShortcuts(UINT prior);
         UINT shortcutCount = ShortcutCount();
         Service *prior=services;
+        OptionalHook* priorHooks = optionalHooks;
+        loadingSection = section;
         if(init && init(&api,&p->callbacks) && p->callbacks.abi==RETAS_PLUGIN_ABI &&
            p->callbacks.size==sizeof(p->callbacks)){
             *tail=p;tail=&p->next;
         }else{
+          while (optionalHooks != priorHooks) {
+            OptionalHook* hook = optionalHooks;
+            optionalHooks = hook->next;
+            HeapFree(GetProcessHeap(), 0, hook);
+          }
             OutputDebugStringW(L"RETAS: plugin initialization failed: ");OutputDebugStringW(path);
             DiscardShortcuts(shortcutCount);
             while(services!=prior){Service *s=services;services=s->next;HeapFree(GetProcessHeap(),0,s);}
             if(p->library)FreeLibrary(p->library);
             HeapFree(GetProcessHeap(),0,p);
         }
+        loadingSection = NULL;
+    }
+    while (optionalHooks) {
+      OptionalHook* hook = optionalHooks;
+      optionalHooks = hook->next;
+      WCHAR names[32768];
+      DWORD len = GetPrivateProfileStringW(hook->section, hook->key, L"", names,
+                                           ARRAYSIZE(names), ini);
+      if (len && len < ARRAYSIZE(names) - 1 && names[0] == L'+' &&
+          modules_loaded(names + 1))
+        hook->ready(&api);
+      HeapFree(GetProcessHeap(), 0, hook);
     }
 }
 int NativeTile(void *,void *,void *,void *,void *,void *,void *,void *);

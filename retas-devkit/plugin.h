@@ -9,6 +9,13 @@ typedef struct RetasHost {
     void *(WINAPI *service)(const char *name);
     BOOL (WINAPI *provide)(const char *name, void *value);
 } RetasHost;
+/* Register from RetasPluginInit on the UI thread. After all modules have
+   initialized, the host calls ready once if the declared optionalRequires
+   target is enabled, version-compatible and its required modules loaded. */
+#define RETAS_OPTIONAL_DEPENDENCY "retas.optional-dependency.v1"
+typedef void(WINAPI* RetasOptionalReady)(const RetasHost* host);
+typedef BOOL(WINAPI* RetasWhenOptionalReady)(const WCHAR* id,
+                                             RetasOptionalReady ready);
 typedef struct RetasPlugin {
     DWORD size, abi;
     void (WINAPI *before_message)(HWND filter, UINT low, UINT high);

@@ -283,3 +283,17 @@
 !/stylos/motion-check/third_party/lz4/LICENSE
 !/stylos/motion-check/src/playback_block.h
 !/stylos/motion-check/src/drawing_snapshot.h
+!/stylos/async-save/
+!/stylos/async-save/*.[ch]
+!/stylos/async-save/*.inc
+!/stylos/async-save/*.json
+!/stylos/async-save/README.md
+!/stylos/async-save/Build.ps1
+!/stylos/async-save/codec.def
+!/stylos/async-save/worker_image.py
+!/retas-devkit/motion_preview.h
+!/stylos/motion-check/native_previews.c
+!/stylos/motion-check/src/native_preview_cache.h
+!/tests/plugins/verify_optional_dependencies.py
+!/tests/plugins/verify_native_previews.c
+!/tests/plugins/verify_async_save.c

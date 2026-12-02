@@ -1,4 +1,4 @@
-# RETAS DevKit 0.5
+# RETAS DevKit 0.6
 
 使用本 SDK 可以独立开发 Stylos 2.6.0 x86 插件。交付物是一个 ZIP，最终用户在 **Stylos 插件管理器 → 从安装包安装…** 选择它并应用。管理器启动时列出本机实际安装的包，安装新 ID 和替换同 ID 的包都使用这个入口。
 
@@ -100,6 +100,12 @@ python image_catalog.py compare reference.json "D:/待比较/Stylos"
 ~~~~
 
 管理器检查整批操作的最终启用集合。前置缺失、未启用、版本不匹配或循环都会在写入前报错。要停用前置，可以在同一批次停用依赖方。更新插件包即可修改区间。桥接器先初始化前置模块，前置模块加载失败时跳过依赖方。
+
+### 可选依赖（管理器 0.6.0）
+
+`optionalRequires` 与 `requires` 使用相同的 ID、版本区间语法。每个目标在同一清单中只声明一次。缺失、停用、版本不匹配或可选模块初始化失败时，依赖方仍可正常启用。可选关系允许双向声明，不改变宿主补丁组合或必要依赖的顺序。
+
+例如，后台保存声明 `"optionalRequires":[{"id":"motion-check","ranges":[{"minimum":"0.4.0"}]}]`。在 `RetasPluginInit` 内查询 `RETAS_OPTIONAL_DEPENDENCY`，将返回值转为 `RetasWhenOptionalReady`，调用 `when(L"motion-check", ready)`。桥接器在所有模块初始化结束后，于 UI 线程调用匹配项的 `ready(host)`。在回调中查询目标提供的版本化服务。旧桥接器返回 NULL，插件继续独立工作。纯文件插件按启用状态和其必要模块判断。
 
 ## 注册快捷键
 

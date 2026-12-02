@@ -276,6 +276,11 @@ internal sealed partial class Engine {
             files.Add(path,p.members[p.module]);
             ini.AppendLine("[Module"+i+"]").AppendLine("Id="+p.id).AppendLine("Title="+(p.settings??p.name))
                 .AppendLine("Page="+p.legacyPage).AppendLine("Requires="+String.Join(",",prerequisites[p.id].OrderBy(id=>id,StringComparer.Ordinal)));
+            foreach(var targetPlugin in Dependencies.AvailableOptional(p,s)){
+                var requiredModules=new SortedSet<string>(prerequisites[targetPlugin.id],StringComparer.Ordinal);
+                if(targetPlugin.module!=null)requiredModules.Add(targetPlugin.id);
+                ini.AppendLine("Optional."+targetPlugin.id+"=+"+String.Join(",",requiredModules));
+            }
         }
         foreach(var p in active){
             foreach(var n in p.files)RootFile(files,n,p.members["files/"+n]);

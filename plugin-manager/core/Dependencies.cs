@@ -32,13 +32,20 @@ internal sealed class VersionRange {
 internal static class Dependencies {
     internal static void CheckManifest(Plugin p){
         var seen=new HashSet<string>();
-        foreach(var d in p.requires??new Dependency[0]){
+        foreach(var d in (p.requires??new Dependency[0]).Concat(p.optionalRequires??new Dependency[0])){
             if(d==null || !Packages.Id(d.id) || d.id==p.id || !seen.Add(d.id) || (d.ranges!=null && d.ranges.Length==0))
                 throw new InvalidDataException("无效的前置插件声明："+p.id);
             foreach(var r in d.ranges??new VersionRange[0]){
                 if(r==null)throw new InvalidDataException("无效的前置插件范围。");
                 r.Matches("0.0.0");
             }
+        }
+    }
+    internal static IEnumerable<Plugin> AvailableOptional(Plugin p, Selection selection){
+        foreach(var d in p.optionalRequires??new Dependency[0]){
+            Plugin target;
+            if(selection.enabled.Contains(d.id) && selection.plugins.TryGetValue(d.id,out target) &&
+               (d.ranges==null || d.ranges.Any(r=>r.Matches(target.version))))yield return target;
         }
     }
     internal static List<Plugin> Ordered(Selection selection){

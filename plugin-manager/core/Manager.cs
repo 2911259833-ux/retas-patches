@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Windows.Forms;
 using System.Drawing;
 using System.IO;
@@ -131,11 +132,16 @@ internal sealed class ManagerWindow:Form {
     bool Dirty(){return bridgeUpdate || !saved.Same(draft);}
     Plugin[] Catalog(){return draft.plugins.Values.Concat(saved.plugins.Values.Where(p=>!draft.plugins.ContainsKey(p.id))).OrderBy(p=>p.name).ToArray();}
     void RefreshRows(){
-        var selected=Selected();list.BeginUpdate();list.Items.Clear();
+        var selected=Selected();list.BeginUpdate();list.Items.Clear();list.ShowItemToolTips=true;
         var catalog=Catalog();
         foreach(var p in catalog.Where(filter.Matches)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
             item.SubItems.Add(draft.Label(p)!=saved.Label(p) && draft.plugins.ContainsKey(p.id) ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);
             item.SubItems.Add(String.Join("、",p.tags??new string[0]));item.SubItems.Add(String.Join("、",p.authors??new string[0]));
+            if(p.optionalRequires!=null && p.optionalRequires.Length!=0){
+                var matched=new HashSet<string>(Dependencies.AvailableOptional(p,draft).Select(dep=>dep.id));
+                item.ToolTipText="当前选择的可选依赖："+String.Join("、",p.optionalRequires.Select(dep=>
+                    dep.id+(matched.Contains(dep.id)?"（版本匹配且已启用）":"（未匹配）")));
+            }
             list.Items.Add(item);if(selected!=null && selected.id==p.id)item.Selected=true;}
         clearFilter.Enabled=filter.Active;filterCount.Text=filter.Active?"显示 "+list.Items.Count+" / "+catalog.Length+" 个插件":"";
         list.EndUpdate();UpdateActions();
