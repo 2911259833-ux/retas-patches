@@ -1,4 +1,4 @@
-# RETAS DevKit 0.4
+# RETAS DevKit 0.5
 
 使用本 SDK 可以独立开发 Stylos 2.6.0 x86 插件。交付物是一个 ZIP，最终用户在 **Stylos 插件管理器 → 从安装包安装…** 选择它并应用。管理器启动时列出本机实际安装的包，安装新 ID 和替换同 ID 的包都使用这个入口。
 
@@ -123,3 +123,9 @@ if (keys) {
         SetWindowTextW(conflictLabel, owner.label);
 }
 ~~~~
+
+## 后台任务与配置备份
+
+后台提供方依赖 `background-tasks`，获取 `RETAS_BACKGROUND_TASKS` 服务。初始化时可查询 `RETAS_BACKGROUND_PROVIDER`，用同一个提供方 ID 登记插件显示名，管理器即可显示该插件的空闲行。提交任务后在工作线程查询资源配额。在 Stylos 内可调用同步的 `parallel`，跨进程任务将配额交给子进程。一个票号同时拥有一组工作；索引回调应短小并避免嵌套等待。结束工作并释放实际资源后调用 `finish` 和 `release`。状态栏和窗口共用任务的进度及取消状态。[后台任务接口](background_tasks.h)
+
+配置备份提供方在 schema 4 清单中声明 `"backupTitle": "配置名称"`、模块和 `config-backup` 前置。x86 模块通过 `RETAS_CONFIG_BACKUP_ENTRY` 导出 cdecl 入口。管理器在自身进程中载入活动模块，直接调用 Capture、Inspect 或 Restore。提供方通过 Inspect 返回追踪项，格式为每行一个 `名称=值`。当文件参数为空时返回当前配置。管理器记录启用插件的版本，在恢复前展示差异。提供方读取自己的载荷、执行恢复，并返回成功或失败。[配置备份接口](config_backup.h)
