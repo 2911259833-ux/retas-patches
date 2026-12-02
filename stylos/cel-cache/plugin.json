@@ -1,0 +1,22 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "cel-cache",
+  "name": "后台胶片缓存",
+  "version": "1.0.0",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "background-tasks"
+    }
+  ],
+  "tags": [
+    "胶片",
+    "后台任务"
+  ],
+  "order": 17,
+  "files": [
+    "MotionRender.dll",
+    "StylosRender64.exe"
+  ]
+}

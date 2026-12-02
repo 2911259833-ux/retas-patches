@@ -88,13 +88,15 @@ typedef struct {HANDLE process,map,go,done;MotionRequest* r;DWORD session,bg;BOO
 static HostService hostService;
 static SRWLOCK serviceLock=SRWLOCK_INIT;
 static LONG serialNumber;
+static DWORD celOwner;
 static DWORD completedBg;static int completedBgResult;
 static void stop_service(void){
     HostService* s=&hostService;
     if(s->process){if(WaitForSingleObject(s->process,0)==WAIT_TIMEOUT)TerminateProcess(s->process,23);CloseHandle(s->process);}
     if(s->r)UnmapViewOfFile(s->r);
     if(s->map)CloseHandle(s->map);if(s->go)CloseHandle(s->go);if(s->done)CloseHandle(s->done);
-    memset(s,0,sizeof(*s));
+    memset(s, 0, sizeof(*s));
+    celOwner = 0;
 }
 static BOOL connect_service(const TaskBudget *grant){
     HostService* s=&hostService;
@@ -186,4 +188,57 @@ static int poll_saved(DWORD job,BOOL cancel){
         result=cancel?23:1;stop_service();report_progress(cancel?NoticeCancelled:NoticeFailed,0,0,0,0);
     }else report_progress(NoticeRunning,s->r->completed,s->r->total,s->r->cached,s->r->fallback);
     ReleaseSRWLockExclusive(&serviceLock);return result;
+}
+
+// Single-cel tasks share the renderer with exposures and playback. Never hold
+// serviceLock while waiting for worker I/O. A foreground request can preempt
+// this lease simply by replacing the managed service.
+EXPORT BOOL __cdecl PrepareCachedCel(const WCHAR* path, DWORD ticket,
+                                     const TaskBudget* grant) {
+  if (!tasks || !grant || !path || wcslen(path) >= MAX_PATH)
+    return FALSE;
+  if (!TryAcquireSRWLockExclusive(&serviceLock))
+    return FALSE;
+  BOOL submitted = FALSE;
+  if (!hostService.bg && (!celOwner || celOwner == ticket) &&
+      connect_service(grant)) {
+    MotionRequest* r = hostService.r;
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", r->preferences, MAX_PATH);
+    const WCHAR suffix[] = L"\\CELSYS\\RETAS STUDIO\\Stylos\\2.0\\Preference";
+    if (n && n + ARRAYSIZE(suffix) <= MAX_PATH) {
+      wcscat(r->preferences, suffix);
+      wcscpy(r->sheet, path);
+      submitted = submit_request(MotionOneCel, grant);
+      if (submitted)
+        celOwner = ticket;
+    }
+  }
+  ReleaseSRWLockExclusive(&serviceLock);
+  if (!submitted)
+    return FALSE;
+  ULONGLONG start = GetTickCount64();
+  for (;;) {
+    Sleep(20);
+    TaskState state = tasks->acquire(ticket, NULL);
+    AcquireSRWLockExclusive(&serviceLock);
+    BOOL ours = celOwner == ticket;
+    BOOL done =
+        ours && WaitForSingleObject(hostService.done, 0) == WAIT_OBJECT_0;
+    BOOL ok = done && hostService.r->success;
+    BOOL failed = ours && !done &&
+                  (state == TaskStopping || state == TaskCancelled ||
+                   GetTickCount64() - start > 120000 ||
+                   WaitForSingleObject(hostService.process, 0) != WAIT_TIMEOUT);
+    if (failed)
+      stop_service();
+    ReleaseSRWLockExclusive(&serviceLock);
+    if (!ours || done || failed)
+      return ok;
+  }
+}
+EXPORT void __cdecl ReleaseCachedCel(DWORD ticket) {
+  AcquireSRWLockExclusive(&serviceLock);
+  if (celOwner == ticket)
+    stop_service();
+  ReleaseSRWLockExclusive(&serviceLock);
 }

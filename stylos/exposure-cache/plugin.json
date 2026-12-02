@@ -1,0 +1,21 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "exposure-cache",
+  "name": "后台曝光缓存",
+  "version": "1.0.0",
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "cel-cache"
+    },
+    {
+      "id": "background-tasks"
+    }
+  ],
+  "tags": [
+    "胶片",
+    "后台任务"
+  ],
+  "order": 18
+}

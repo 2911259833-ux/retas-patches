@@ -2,20 +2,20 @@
   "schema": 4,
   "host": "stylos-2.6.0-x86",
   "id": "motion-check",
-  "name": "运动检查与后台预渲染",
-  "version": "0.4.0",
+  "name": "动画检查",
+  "version": "0.5.0",
   "module": "module.dll",
   "order": 20,
-  "files": [
-    "MotionRender.dll",
-    "StylosRender64.exe"
-  ],
   "requires": [
     {
-      "id": "background-tasks"
+      "id": "cel-cache"
+    },
+    {
+      "id": "exposure-cache"
     }
   ],
   "tags": [
-    "后台任务"
+    "后台任务",
+    "胶片"
   ]
 }

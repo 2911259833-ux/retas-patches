@@ -32,7 +32,9 @@ static int check_attached_playback_bitmap(void){
         attach(object,device,1);
         CHECK(PTR(object,0x10)==device && GetDIBits(screen,device,0,2,got,&info,DIB_RGB_COLORS)==2);
         for(int pixel=0;pixel<4;++pixel)CHECK((got[pixel]&0xffffff)==colors[pixel]);
-        destroy(object);CHECK(!PTR(object,0x10) && !GetObjectType(device));
+        destroy(object);
+        // GetObjectType can still report OBJ_BITMAP for a retired handle on Windows.
+        BITMAP retired;CHECK(!PTR(object,0x10) && !GetObjectW(device,sizeof(retired),&retired));
     }
     ReleaseDC(NULL,screen);return 0;
 }

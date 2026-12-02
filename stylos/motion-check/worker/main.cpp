@@ -261,6 +261,41 @@ struct View {
     }
     ~View(){if(ptr)UnmapViewOfFile(ptr);if(handle)CloseHandle(handle);}
 };
+static bool prepare_one_cel(const fs::path& path, const fs::path& out,
+                            const fs::path& prefs,
+                            const RenderSettings& config) {
+  const auto source = retas::read_file(path);
+  const auto id = source_identity(path, fingerprint(source));
+  const auto page = retas::decode_cel_base(source);
+  const int width = page.width(), height = page.height();
+  retas::MotionCheckSettings settings;
+  settings.show_all = 1;
+  settings.scale = 100;
+  CacheContext context;
+  const auto color = prefs / L"Data/AppColor/pref.pff",
+             vector = prefs / L"Data/AppVecSetting/pref.pff";
+  if (fs::exists(color))
+    context.color = fingerprint_file(color);
+  if (fs::exists(vector))
+    context.vector = fingerprint_file(vector);
+  const auto output =
+      drawing_path(out, id,
+                   drawing_settings(true, settings.show_shadow_layer, width,
+                                    height, context));
+  warm_native_preview(out.c_str(), source.data(), source.size(),
+                      config.disk_mib);
+  if (read_drawing(output, width, height))
+    return true;
+  retas::ScoreMotionCheckSession plan(width, height, settings, {path}, false);
+  auto cel = plan.prepare_cel(path, [&](const fs::path&, auto bytes) {
+    if (source_identity(path, fingerprint(bytes)) != id)
+      throw std::runtime_error("Drawing changed during preparation");
+  });
+  if (cel.missing)
+    return false;
+  save_drawing(out, output, cel, config.disk_mib);
+  return fs::exists(output);
+}
 static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSettings& config){
     wchar_t name[100];ipc_name(name,parent,session,L"ctl");View ctl(name,FILE_MAP_ALL_ACCESS,sizeof(MotionRequest));
     if(!ctl.ptr)return false;
@@ -273,44 +308,89 @@ static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSett
         r.success=0;
         try{
             if(r.version!=MotionIpcVersion||!wmemchr(r.cache,0,MAX_PATH))throw std::runtime_error("IPC version or path");
-            if(r.command==MotionSaved){
-                if(!wmemchr(r.sheet,0,MAX_PATH)||!wmemchr(r.preferences,0,MAX_PATH))throw std::runtime_error("Invalid sheet path");
-                saved(r.sheet,r.cache,r.preferences,config,pool,&r);r.success=1;
-            }else if(r.command==MotionLive&&r.width&&r.height&&r.width<=20000&&r.height<=20000&&
-                     uint64_t(r.width)*r.height<=64ull*1024*1024&&r.count<=MotionMaxSources){
-                const size_t bytes=size_t(r.width)*r.height*4;
-                surface_name(name,parent,session,r.snapshot);View output(name,FILE_MAP_WRITE,bytes);
-                if(!output.ptr)throw std::runtime_error("Cannot map foreground surface");
-                std::vector<fs::path> paths;std::map<fs::path,Hash> expected;std::map<fs::path,DWORD> paints;
-                for(DWORD i=0;i<r.count;++i){
-                    if(!wmemchr(r.sources[i],0,MAX_PATH))throw std::runtime_error("Invalid drawing path");
-                    paths.emplace_back(r.sources[i]);expected[paths.back()]=std::to_array(r.digests[i]);
-                    if(r.dirty[i])paints.try_emplace(paths.back(),i);
-                }
-                retas::MotionCheckSettings settings;settings.scale=100;settings.background=r.background;settings.darken=r.darken;
-                settings.show_all=r.show_all;settings.show_shadow_layer=r.shadow;settings.show_score_layer=WORD(r.bank);
-                retas::ScoreMotionCheckSession plan(r.width,r.height,settings,std::move(paths),r.missing!=0);
-                CacheContext ctx{std::to_array(r.context[0]),std::to_array(r.context[1]),std::to_array(r.context[2])};
-                DirtyLoader loader;
-                if(!paints.empty())loader=[&](const fs::path& path)->std::optional<retas::PreparedMotionCel>{
-                    auto it=paints.find(path);if(it==paints.end())return {};
-                    wchar_t leaf[100];dirty_name(leaf,parent,r.snapshot,it->second);View source(leaf,FILE_MAP_READ,bytes);
-                    if(!source.ptr)throw std::runtime_error("Live drawing unavailable");
-                    const auto* pixels=static_cast<const retas::PreviewPixel*>(source.ptr);
-                    retas::PreparedMotionCel cel;
-                    for(DWORD y=0;y<r.height;++y){
-                        const auto* row=pixels+size_t(y)*r.width;
-                        for(DWORD x=0;x<r.width;){
-                            while(x<r.width&&!row[x].a)++x;const DWORD left=x;
-                            while(x<r.width&&row[x].a)++x;
-                            if(x>left){auto begin=cel.pixels.size();cel.pixels.insert(cel.pixels.end(),row+left,row+x);
-                                cel.runs.push_back({int(left),int(y),begin,cel.pixels.size()});}
-                        }
+            if (r.command == MotionOneCel) {
+              if (!wmemchr(r.sheet, 0, MAX_PATH) ||
+                  !wmemchr(r.preferences, 0, MAX_PATH))
+                throw std::runtime_error("Invalid cel source");
+              r.success =
+                  prepare_one_cel(r.sheet, r.cache, r.preferences, config);
+            } else if (r.command == MotionSaved) {
+              if (!wmemchr(r.sheet, 0, MAX_PATH) ||
+                  !wmemchr(r.preferences, 0, MAX_PATH))
+                throw std::runtime_error("Invalid sheet path");
+              saved(r.sheet, r.cache, r.preferences, config, pool, &r);
+              r.success = 1;
+            } else if (r.command == MotionLive && r.width && r.height &&
+                       r.width <= 20000 && r.height <= 20000 &&
+                       uint64_t(r.width) * r.height <= 64ull * 1024 * 1024 &&
+                       r.count <= MotionMaxSources) {
+              const size_t bytes = size_t(r.width) * r.height * 4;
+              surface_name(name, parent, session, r.snapshot);
+              View output(name, FILE_MAP_WRITE, bytes);
+              if (!output.ptr)
+                throw std::runtime_error("Cannot map foreground surface");
+              std::vector<fs::path> paths;
+              std::map<fs::path, Hash> expected;
+              std::map<fs::path, DWORD> paints;
+              for (DWORD i = 0; i < r.count; ++i) {
+                if (!wmemchr(r.sources[i], 0, MAX_PATH))
+                  throw std::runtime_error("Invalid drawing path");
+                paths.emplace_back(r.sources[i]);
+                expected[paths.back()] = std::to_array(r.digests[i]);
+                if (r.dirty[i])
+                  paints.try_emplace(paths.back(), i);
+              }
+              retas::MotionCheckSettings settings;
+              settings.scale = 100;
+              settings.background = r.background;
+              settings.darken = r.darken;
+              settings.show_all = r.show_all;
+              settings.show_shadow_layer = r.shadow;
+              settings.show_score_layer = WORD(r.bank);
+              retas::ScoreMotionCheckSession plan(r.width, r.height, settings,
+                                                  std::move(paths),
+                                                  r.missing != 0);
+              CacheContext ctx{std::to_array(r.context[0]),
+                               std::to_array(r.context[1]),
+                               std::to_array(r.context[2])};
+              DirtyLoader loader;
+              if (!paints.empty())
+                loader = [&](const fs::path& path)
+                    -> std::optional<retas::PreparedMotionCel> {
+                  auto it = paints.find(path);
+                  if (it == paints.end())
+                    return {};
+                  wchar_t leaf[100];
+                  dirty_name(leaf, parent, r.snapshot, it->second);
+                  View source(leaf, FILE_MAP_READ, bytes);
+                  if (!source.ptr)
+                    throw std::runtime_error("Live drawing unavailable");
+                  const auto* pixels =
+                      static_cast<const retas::PreviewPixel*>(source.ptr);
+                  retas::PreparedMotionCel cel;
+                  for (DWORD y = 0; y < r.height; ++y) {
+                    const auto* row = pixels + size_t(y) * r.width;
+                    for (DWORD x = 0; x < r.width;) {
+                      while (x < r.width && !row[x].a)
+                        ++x;
+                      const DWORD left = x;
+                      while (x < r.width && row[x].a)
+                        ++x;
+                      if (x > left) {
+                        auto begin = cel.pixels.size();
+                        cel.pixels.insert(cel.pixels.end(), row + left,
+                                          row + x);
+                        cel.runs.push_back(
+                            {int(left), int(y), begin, cel.pixels.size()});
+                      }
                     }
-                    return cel;
+                  }
+                  return cel;
                 };
-                auto result=render_plan(plan,r.cache,ctx,config,pool,&r,static_cast<BYTE*>(output.ptr),&expected,loader,&volatile_frames);
-                r.success=result.fallback==0;
+              auto result = render_plan(plan, r.cache, ctx, config, pool, &r,
+                                        static_cast<BYTE*>(output.ptr),
+                                        &expected, loader, &volatile_frames);
+              r.success = result.fallback == 0;
             }
         }catch(const std::exception& e){std::cerr<<e.what()<<"\n";}
         SetEvent(done);

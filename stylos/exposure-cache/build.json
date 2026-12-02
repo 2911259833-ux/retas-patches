@@ -1,0 +1,7 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Exposure-Cache-x86.zip",
+  "sources": [
+    "stylos/exposure-cache/module.c"
+  ]
+}

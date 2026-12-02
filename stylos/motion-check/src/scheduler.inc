@@ -120,9 +120,9 @@ static unsigned __stdcall monitor(void* ignored){
         BOOL observed=watch.directory!=INVALID_HANDLE_VALUE || scan.initialized;
         if(!child && !taskTicket && pending && observed && eligible){
             if(tasks){
-                const WCHAR *leaf=wcsrchr(path,L'\\');WCHAR label[96]=L"动检预渲染 · ";
+                const WCHAR *leaf=wcsrchr(path,L'\\');WCHAR label[96]=L"后台曝光缓存 · ";
                 lstrcpynW(label+wcslen(label),leaf?leaf+1:path,ARRAYSIZE(label)-(int)wcslen(label));
-                DWORD ticket=tasks->enqueue(L"motion-check",label,0,0,0,0);
+                DWORD ticket=tasks->enqueue(L"exposure-cache",label,0,0,0,0);
                 InterlockedExchange((volatile LONG*)&taskTicket,ticket);
                 if(ticket){pending=FALSE;state=tasks->acquire(ticket,foregroundQuiet?&grant:NULL);}
             }else {pending=FALSE;launch=TRUE;}

@@ -92,7 +92,7 @@ def main():
                     {"a.bin":src,"b.bin":bytes([src[0]^1])})
         run("--install",bad,ok=False);assert digest(exe)==boot
         for name in ("Canvas-Flip","Rotation-Shortcuts","Mousewheel-Zoom","Fast-Navigation","Better-Canvas-Display",
-                     "Native-Tablet","Windows-Ink","Motion-Check","Inbetween","High-DPI"):
+                     "Native-Tablet","Windows-Ink","BackgroundTasks","Cel-Cache","Exposure-Cache","Motion-Check","Inbetween","High-DPI"):
             run("--install",find_package(a.packages,"Stylos-"+name+"-x86.zip"),ok=name!="High-DPI" or a.high_dpi)
         full=digest(exe);listing=run("--list")
         assert b"tablet-native disabled" in listing and b"windows-ink enabled" in listing
@@ -100,6 +100,10 @@ def main():
         assert (host/"StylosRender64.exe").is_file() and (host/"MotionRender.dll").is_file()
         assert not any((host/name).exists() for name in ("StylosRenderA.exe","StylosRenderB.exe"))
         run("--disable","motion-check")
+        assert (host/"MotionRender.dll").is_file()
+        run("--disable","exposure-cache")
+        assert (host/"StylosRender64.exe").is_file()
+        run("--disable","cel-cache")
         assert not any((host/name).exists() for name in ("MotionRender.dll","StylosRender64.exe"))
         run("--uninstall","inbetween");run("--restore",backup)
         assert digest(exe)==full and run("--list").splitlines() and (host/"StylosRender64.exe").is_file()

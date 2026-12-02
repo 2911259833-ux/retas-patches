@@ -3,7 +3,13 @@
 #include <wchar.h>
 
 // Both sides use fixed-width fields. Handles and pointers never cross the ABI.
-enum {MotionIpcVersion=5, MotionSaved=1, MotionLive=2, MotionMaxSources=128};
+enum {
+  MotionIpcVersion = 6,
+  MotionSaved = 1,
+  MotionLive = 2,
+  MotionOneCel = 3,
+  MotionMaxSources = 128
+};
 typedef struct {
     DWORD version,command,serial,success,width,height,background,bank,shadow,show_all,darken,missing,count;
     volatile LONG total,completed,cached,fallback,cel_hits,cel_renders,paints;

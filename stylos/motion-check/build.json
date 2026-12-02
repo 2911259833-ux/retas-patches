@@ -2,18 +2,7 @@
   "licenseFile": "../../LICENSE",
   "package": "Stylos-Motion-Check-x86.zip",
   "sources": [
-    "stylos/motion-check/plugin-page.c",
-    "stylos/motion-check/native_previews.c"
+    "stylos/motion-check/plugin-page.c"
   ],
-  "libraries": ["advapi32"],
-  "notices": [
-    "worker/THIRD-PARTY.txt"
-  ],
-  "workerBuild": {
-    "script": "worker/build.py",
-    "directory": "render64",
-    "output": "StylosRender64.exe"
-  },
-  "runtimeBuild": "Build.ps1",
   "imageBuilder": "build_image.py"
 }

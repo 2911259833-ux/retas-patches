@@ -2,7 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../../stylos/motion-check/native_previews.c"  // NOLINT(build/include)
+#include "../../stylos/cel-cache/native_previews.c"  // NOLINT(build/include)
+#include "../../stylos/cel-cache/thumbnail.c"
 
 int wmain(int argc, wchar_t** argv) {
   assert(argc == 2);

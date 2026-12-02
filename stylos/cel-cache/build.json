@@ -1,0 +1,21 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Cel-Cache-x86.zip",
+  "sources": [
+    "stylos/cel-cache/module.c",
+    "stylos/cel-cache/native_previews.c",
+    "stylos/cel-cache/thumbnail.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ],
+  "runtimeBuild": "../motion-check/Build.ps1",
+  "workerBuild": {
+    "script": "../motion-check/worker/build.py",
+    "directory": "render64",
+    "output": "StylosRender64.exe"
+  },
+  "notices": [
+    "../motion-check/worker/THIRD-PARTY.txt"
+  ]
+}
