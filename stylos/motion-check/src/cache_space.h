@@ -11,9 +11,13 @@ static int cache_age(const void* a,const void* b){
 }
 static BOOL cache_filename(const WCHAR* name){
     BOOL worker=!wcsncmp(name,L"w-",2),cel=!wcsncmp(name,L"c-",2),display=!wcsncmp(name,L"d-",2);
-    if(worker||cel||display)name+=2;
+    BOOL preview = !wcsncmp(name, L"p-", 2), receipt = !wcsncmp(name, L"k-", 2);
+    if (worker || cel || display || preview || receipt)
+      name += 2;
     if(wcslen(name)!=68)return FALSE;
     for(int i=0;i<64;i++)if(!(name[i]>=L'0'&&name[i]<=L'9')&&!(name[i]>=L'a'&&name[i]<=L'f'))return FALSE;
+    if (preview || receipt)
+      return !_wcsicmp(name + 64, preview ? L".prv" : L".key");
     return cel?!_wcsicmp(name+64,L".cel"):(!_wcsicmp(name+64,L".frm")||(worker&&!_wcsicmp(name+64,L".map")));
 }
 static BOOL abandoned_cache_temp(const WCHAR* name){
@@ -78,7 +82,14 @@ static BOOL store_cache_file(const WCHAR* dir,const WCHAR* dest,const void* head
     if(ok){
         HANDLE file=CreateFileW(temp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
         ok=file!=INVALID_HANDLE_VALUE;
-        if(ok){DWORD written=0;ok=WriteFile(file,header,hs,&written,NULL)&&written==hs&&WriteFile(file,data,size,&written,NULL)&&written==size;CloseHandle(file);}
+        if (ok) {
+          DWORD written = 0;
+          ok = (!hs || (WriteFile(file, header, hs, &written, NULL) &&
+                        written == hs)) &&
+               (!size || (WriteFile(file, data, size, &written, NULL) &&
+                          written == size));
+          CloseHandle(file);
+        }
         if(ok)ok=MoveFileExW(temp,dest,MOVEFILE_REPLACE_EXISTING);
         if(!ok)DeleteFileW(temp);
     }

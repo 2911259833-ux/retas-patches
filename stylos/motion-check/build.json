@@ -2,8 +2,10 @@
   "licenseFile": "../../LICENSE",
   "package": "Stylos-Motion-Check-x86.zip",
   "sources": [
-    "stylos/motion-check/plugin-page.c"
+    "stylos/motion-check/plugin-page.c",
+    "stylos/motion-check/native_previews.c"
   ],
+  "libraries": ["advapi32"],
   "notices": [
     "worker/THIRD-PARTY.txt"
   ],

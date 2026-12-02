@@ -44,6 +44,30 @@ struct CacheInput {
         DWORD got=0;return handle!=INVALID_HANDLE_VALUE&&ReadFile(handle,dest,count,&got,nullptr)&&got==count;
     }
 };
+// A prerender cache hit can skip opening the layer archive altogether. Read
+// just the embedded preview so an existing exposure or prepared drawing can
+// still warm the shared native-preview pool.
+static void warm_source_preview(const fs::path& path, const fs::path& dir,
+                                DWORD disk_mib) {
+  CacheInput file(path);
+  BYTE prefix[10];
+  if (!file.read(prefix, sizeof prefix) ||
+      (memcmp(prefix, "CDGA", 4) && memcmp(prefix, "CCEL", 4)))
+    return;
+  DWORD n;
+  memcpy(&n, prefix + 6, 4);
+  n = _byteswap_ulong(n);
+  if (n < 6 || n > MaxNativePreview - 4 || file.size.QuadPart < 10LL + n)
+    return;
+  try {
+    std::vector<BYTE> source(10 + n);
+    memcpy(source.data(), prefix, 10);
+    if (file.read(source.data() + 10, n))
+      warm_native_preview(dir.c_str(), source.data(), source.size(), disk_mib);
+  } catch (const std::bad_alloc&) { /* optional warming must not interrupt
+                                       playback */
+  }
+}
 static bool store_pixels(const fs::path& dir,const fs::path& path,int w,int h,
                          std::span<const BYTE> pixels,DWORD disk_mib){
     if(pixels.empty() || pixels.size()>LZ4_MAX_INPUT_SIZE)return false;

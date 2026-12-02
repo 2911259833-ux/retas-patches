@@ -1,5 +1,7 @@
 #include "../../retas-devkit/background_tasks.h"
+#include "../../retas-devkit/motion_preview.h"
 #include "../../retas-devkit/plugin.h"
+extern const RetasMotionPreviewCache motion_native_previews;
 
 BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   if (!host || !plugin || host->abi != RETAS_PLUGIN_ABI ||
@@ -17,5 +19,6 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   if (registerProvider && !registerProvider(L"motion-check", L"动检预渲染"))
     return FALSE;
   bind(tasks);
-  return TRUE;
+  return host->provide(RETAS_MOTION_PREVIEW_CACHE,
+                       (void*)&motion_native_previews);
 }

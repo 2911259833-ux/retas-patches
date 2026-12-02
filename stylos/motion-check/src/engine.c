@@ -13,6 +13,8 @@
 #include "engine.h"
 
 #define EXPORT __declspec(dllexport)
+static volatile LONG warmNativePreviews;
+EXPORT void __cdecl EnableNativePreviewCache(void){InterlockedExchange(&warmNativePreviews,1);}
 #undef THIS
 #define THIS __attribute__((thiscall))
 #define V(p,k) (*(int*)((char*)(p)+(k)))

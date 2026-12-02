@@ -1,22 +1,25 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "../src/playback_block.h"
-#include "../src/cache_space.h"
-#include "../src/display_bitmap.h"
-#include "retas/numeric.hpp"
-#include "retas/score_motion_check.hpp"
-#include "retas/preview.hpp"
-#include "cel_scheduler.hpp"
 #include <zlib.h>
+
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <mutex>
 #include <list>
+#include <mutex>
 #include <numeric>
 #include <thread>
 #include <vector>
+
+#include "../src/cache_space.h"
+#include "../src/display_bitmap.h"
+#include "../src/native_preview_cache.h"
+#include "../src/playback_block.h"
+#include "cel_scheduler.hpp"
+#include "retas/numeric.hpp"
+#include "retas/preview.hpp"
+#include "retas/score_motion_check.hpp"
 
 void limit_renderer_memory(unsigned mib);
 namespace fs=std::filesystem;
@@ -128,7 +131,11 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
             const auto it=expected->find(p);
             if(it!=expected->end()){ids.at(p)=it->second;return;}
         }
-        if(fs::exists(p))ids.at(p)=source_identity(p,fingerprint_file(p));
+        if (fs::exists(p)) {
+          ids.at(p) = source_identity(p, fingerprint_file(p));
+          if (status && status->warm_native_previews)
+            warm_source_preview(p, out, config.disk_mib);
+        }
     });
     RenderResult result;std::mutex log;
     const auto mark=[&](size_t n,bool hit,bool fallback){
@@ -160,6 +167,9 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
         }
         auto cel=plan.prepare_cel(p,[&](const fs::path&,auto bytes){
             if(source_identity(p,fingerprint(bytes))!=*id)throw std::runtime_error("Drawing changed while preparing");
+            if (expected && status && status->warm_native_previews)
+              warm_native_preview(out.c_str(), bytes.data(), bytes.size(),
+                                  config.disk_mib);
         });
         if(cel.missing)throw std::runtime_error("Drawing disappeared while preparing");
         try{save_drawing(out,path,cel,config.disk_mib);}catch(const std::bad_alloc&){}

@@ -124,6 +124,7 @@ fail:stop_service();return FALSE;
 static BOOL submit_request(DWORD command,const TaskBudget *grant){
     HostService* s=&hostService;
     s->r->version=MotionIpcVersion;s->r->command=command;
+    s->r->warm_native_previews=InterlockedCompareExchange(&warmNativePreviews,0,0)!=0;
     s->r->cel_hits=s->r->cel_renders=s->r->paints=0;
     s->r->total=s->r->completed=s->r->cached=s->r->fallback=s->r->success=0;
     if(grant){
