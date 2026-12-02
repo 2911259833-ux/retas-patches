@@ -1,0 +1,14 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "config-backup",
+  "name": "配置备份管理器",
+  "version": "1.0.1",
+  "managerFeature": "config-backup",
+  "compatibleHosts": [
+    "stylos-2.5.8-x86"
+  ],
+  "tags": [
+    "备份"
+  ]
+}

@@ -6,7 +6,7 @@
 #include "../../retas-devkit/modifiers.h"
 
 LoadedPlugin *modules;
-BOOL shortcutBackupEnabled;
+BOOL shortcutBackupEnabled, configBackupEnabled;
 typedef struct Service {
     struct Service *next;
     char name[128];
@@ -48,6 +48,7 @@ void LoadModules(void) {
     wcscpy(ini,root);wcscat(ini,L".stylos-plugins\\modules.ini");
     shortcutBackupEnabled =
         GetPrivateProfileIntW(L"Features", L"ShortcutBackup", 0, ini) != 0;
+    configBackupEnabled=GetPrivateProfileIntW(L"Features",L"ConfigBackup",0,ini)!=0;
     UINT count=GetPrivateProfileIntW(L"Modules",L"Count",0,ini);
     LoadedPlugin **tail=&modules;
     for(UINT i=0;i<count;i++){

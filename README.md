@@ -4,7 +4,7 @@ Stylos 插件管理器支持 RETAS STUDIO Stylos 2.6.0（Windows x86），也能
 
 ## 安装插件
 
-1. 在 GitHub 最新发行页的 **Assets** 中下载 `Stylos-Plugin-Manager-x86-0.4.3.zip` 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
+1. 在 GitHub 最新发行页的 **Assets** 中下载 插件管理器 ZIP 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
 2. 首次安装前，先启动一次 Stylos，保存画稿并退出。运行解压后的 `StylosPluginManager.exe`，选择平时使用的 `Stylos.exe`。
 3. 点击 **从安装包安装…**，可一次选择多个插件 ZIP。点击 **应用更改**，完成后再启动 Stylos。
 
@@ -42,7 +42,7 @@ cmake --build build-latest --target packages
 Python 构建入口按清单 ID 选包。`--PACKAGE` 可列出一个或多个 ID，支持 `plugin-manager`、`retas-devkit` 及两个 CrossOver 包。省略时构建全部。指定包时只构建所列包；安装时仍按插件清单检查依赖。`--OUTDIR` 将 ZIP 直接写入指定目录；省略时使用按组件、版本归档的默认位置。仍可使用 `--only`、`--out` 或 `--latest`。
 
 ```powershell
-python tools/build_plugins.py --PACKAGE modifier-manager brush-resize hold-rotate-eraser --OUTDIR D:/release/stylos
+python tools/build_plugins.py --PACKAGE config-backup modifier-manager brush-resize hold-rotate-eraser --OUTDIR D:/release/stylos
 python tools/build_plugins.py --PACKAGE retas-devkit
 python tools/build_plugins.py --PACKAGE ALL --refs D:/refs
 python tools/build_plugins.py --PACKAGELIST distribute.txt --OUTDIR D:/release/distribution --refs D:/refs
@@ -59,7 +59,7 @@ python tools/package_bundle.py D:/release/distribution Stylos-Distribution 0.4.2
 
 插件构建配方必须声明自身许可证。例如在 `stylos/brush-resize/build.json` 中写 `"licenseFile": "../../LICENSE"`，或用 `licenseText` 直接提供正文。打包器将其写入组件 ZIP 根目录的 `LICENSE`，`notices` 列出的第三方声明单独保留。
 
-CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -B build -D"PACKAGE=modifier-manager;brush-resize" -DOUTDIR=D:/release/stylos`，然后运行 `cmake --build build --target packages`。
+CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -B build -D"PACKAGE=config-backup;modifier-manager;brush-resize" -DOUTDIR=D:/release/stylos`，然后运行 `cmake --build build --target packages`。
 
 `--PACKAGELIST` 接受一个或多个 UTF-8 列表文件，也可以重复传入。每行写 `包ID : on` 或 `包ID : off`，支持空行和 `#` 注释。使用列表时从空集合开始，后读的条目覆盖前面的同名条目；同时传入的 `--PACKAGE` 会在最后追加，`--PACKAGE ALL` 总是选中全部。CMake 对应参数为 `-D"PACKAGELIST=distribute.txt;local.txt"`。示例 [distribute.txt](distribute.txt) 仅在显式指定时采用，默认分发清单排除两个 CrossOver 包、高 DPI、Windows Ink 和原生数位板坐标修正。
 
@@ -69,9 +69,12 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 
 | 插件 | 源码 | 组件包 |
 |---|---|---|
-| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.1.0.zip` |
+| 后台任务、资源配置与动检状态栏 | [background-tasks](stylos/background-tasks/) | `Stylos-BackgroundTasks-x86-1.1.1.zip` |
+| 配置备份管理器 | [config-backup](stylos/config-backup/) | `Stylos-ConfigBackup-x86-1.0.1.zip` |
+| 备份插件启用状态 | [environment-backup](stylos/environment-backup/) | `Stylos-EnvironmentBackup-x86-1.0.1.zip` |
+| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.2.1.zip` |
 | 拖拽调整笔刷大小 | [brush-resize](stylos/brush-resize/) | `Stylos-Brush-Resize-x86-1.1.0.zip` |
-| 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.0.0.zip` |
+| 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.1.1.zip` |
 | 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86-1.0.0.zip` |
 | 同时启动多个窗口 | [multiple-instances](stylos/multiple-instances/) | `Stylos-Multiple-Instances-x86-1.0.0.zip` |
 | 快速导航 | [fast-navigation](better-canvas/fast-navigation/) | `Stylos-Fast-Navigation-x86-0.2.0.zip` |
@@ -82,7 +85,7 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86-0.2.0.zip` |
 | 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.2.zip` |
 | 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
-| 摄影表运动检查、后台预渲染与缓存 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.2.6.zip` |
+| 摄影表运动检查、后台预渲染与缓存 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.3.4.zip` |
 | 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86-0.2.0.zip` |
 | Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86-0.2.0.zip` |
 | 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |

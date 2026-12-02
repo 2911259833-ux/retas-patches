@@ -1,0 +1,19 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "environment-backup",
+  "name": "插件启用状态备份",
+  "version": "1.0.1",
+  "managerFeature": "environment-backup",
+  "compatibleHosts": [
+    "stylos-2.5.8-x86"
+  ],
+  "requires": [
+    {
+      "id": "config-backup"
+    }
+  ],
+  "tags": [
+    "备份"
+  ]
+}

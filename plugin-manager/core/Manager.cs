@@ -87,8 +87,10 @@ internal sealed class ManagerWindow:Form {
         });
         Button(maintenance,new Button(),"校验受管文件…",delegate{MessageBox.Show(this,engine.Verify(),Text);});
         Button(maintenance,new Button(),"卸载管理器…",delegate{Maintenance(true);});
-        Button(maintenance,backupKeys,"快捷键备份…",delegate{
-            using(var window=new ShortcutBackupWindow(engine))window.ShowDialog(this);
+        Button(maintenance,backupKeys,"配置备份…",delegate{
+            RequireSaved();
+            using(Form window=Engine.ConfigEnabled(saved)?(Form)new ConfigBackupWindow(engine,null):new ShortcutBackupWindow(engine))window.ShowDialog(this);
+            saved=engine.Read();draft=saved.Duplicate();RefreshRows();
         });
         list.SelectedIndexChanged+=(s,a)=>UpdateActions();
         list.DoubleClick+=(s,a)=>{if(settings.Enabled)Guard(OpenSettings);};
@@ -141,7 +143,8 @@ internal sealed class ManagerWindow:Form {
     void UpdateActions(){
         var p=Selected();bool installed=p!=null && draft.plugins.ContainsKey(p.id);
         enable.Enabled=remove.Enabled=installed&&!waiting;enable.Text=p!=null && draft.enabled.Contains(p.id)?"停用":"启用";
-        backupKeys.Enabled=!waiting && saved.enabled.Any(id=>saved.plugins[id].managerFeature=="shortcut-backup");
+        backupKeys.Enabled=!waiting && (Engine.ConfigEnabled(saved) || saved.enabled.Any(id=>saved.plugins[id].managerFeature=="shortcut-backup"));
+        backupKeys.Text=Engine.ConfigEnabled(saved)?"配置备份…":"快捷键备份…";
         settings.Enabled=p!=null && !String.IsNullOrEmpty(p.settings) && saved.enabled.Contains(p.id);
         apply.Enabled=Dirty();apply.Text=waiting?"取消等待":"应用更改";
         status.Text=waiting?"等待 Stylos 退出。请保存画稿并正常关闭；管理器将自动应用。":bridgeUpdate?"管理器的画布模块已更新，请应用更改。":Dirty()?"更改尚未写入。":"";
@@ -167,10 +170,16 @@ internal static class Program{
             
             string exe=System.Reflection.Assembly.GetExecutingAssembly().Location, dir=Path.GetDirectoryName(exe);
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-            if(args.Length==1 && args[0]=="--shortcut-backups"){
+            if((args.Length==1 && (args[0]=="--config-backups" || args[0]=="--shortcut-backups")) ||
+               (args.Length==2 && args[0]=="--modifier-draft")){
                 gui=true;var target=new Engine(dir);
-                if(!target.ShortcutBackupsEnabled())throw new IOException("请先安装并启用快捷键备份插件。");
-                using(var window=new ShortcutBackupWindow(target))Application.Run(window);return 0;
+                if(Engine.ConfigEnabled(target.Read())){
+                    string initial=args[0]=="--shortcut-backups"?"shortcut-backup":args.Length==2?"modifier-manager":null;
+                    using(var window=new ConfigBackupWindow(target,initial,args.Length==2?args[1]:null))Application.Run(window);
+                }else if(args[0]=="--shortcut-backups" && target.ShortcutBackupsEnabled()){
+                    using(var window=new ShortcutBackupWindow(target))Application.Run(window);
+                }else throw new IOException("请先安装并启用配置备份管理器。");
+                return 0;
             }
             if(gui && !File.Exists(Path.Combine(dir,"Stylos.exe"))){
                 using(var f=new OpenFileDialog{Filter="Stylos.exe|Stylos.exe",Title="选择 Stylos 安装目录"}){

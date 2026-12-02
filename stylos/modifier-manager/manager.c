@@ -473,6 +473,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                    NULL, &live, &bytes) != ERROR_SUCCESS ||
       !valid_profile(&live, bytes)) {
     reset(&live);
+    live.flags &= BrushFlagMask;
     live.version =
         1; /* Import the host preference once its settings are ready. */
     freshProfile = TRUE;

@@ -3,6 +3,8 @@ plugin-manager : on
 retas-devkit : on
 
 background-tasks : on
+config-backup : on
+environment-backup : on
 modifier-manager : on
 brush-resize : on
 hold-rotate-eraser : on

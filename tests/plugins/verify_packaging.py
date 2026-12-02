@@ -52,8 +52,9 @@ with TemporaryDirectory() as tmp:
     sdk = find_package(output,"Retas-DevKit.zip")
     with zipfile.ZipFile(sdk) as z:
         assert sdk.name == versioned_name("Retas-DevKit.zip",json.loads(z.read("sdk.json"))["version"])
-    plugin = manifest(output / "Stylos-Shortcut-Backup-x86-1.0.0.zip")
-    assert plugin["authors"] == ["珠峰"] and plugin["tags"] == []
+    shortcut = find_package(output,"Stylos-Shortcut-Backup-x86.zip").name
+    plugin = manifest(output / shortcut)
+    assert plugin["authors"] == ["珠峰"] and plugin["tags"] == ["备份"]
     assert (output / "README.md").is_file() and not (output / "manuals").exists()
     assert (output / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     assert subprocess.run([*build, "--PACKAGE", "does-not-exist"], capture_output=True).returncode != 0
@@ -71,14 +72,14 @@ with TemporaryDirectory() as tmp:
     listed = work / "list output"
     subprocess.run([sys.executable, str(ROOT / "tools/build_plugins.py"),
                     "--PACKAGELIST", str(first), str(second), "--OUTDIR", str(listed), "--MANUAL"], check=True)
-    assert [p.name for p in listed.glob("*.zip")] == ["Stylos-Shortcut-Backup-x86-1.0.0.zip"]
+    assert [p.name for p in listed.glob("*.zip")] == [shortcut]
     assert sorted(p.name for p in (listed / "manuals").iterdir()) == ["README.md", "shortcut-backup.md"]
     assert "(manuals/shortcut-backup.md)" in (listed / "README.md").read_text("utf-8")
     subprocess.run([sys.executable, str(ROOT / "tools/package_bundle.py"), str(listed), "Sample", "8.3.0",
                     "--OUTDIR", str(work)], check=True)
     with zipfile.ZipFile(work / "Sample-8.3.0.zip") as z:
-        assert "Stylos-Shortcut-Backup-x86-1.0.0.zip" in z.namelist()
-        assert "(Stylos-Shortcut-Backup-x86-1.0.0.zip)" in z.read("README.md").decode()
+        assert shortcut in z.namelist()
+        assert f"({shortcut})" in z.read("README.md").decode()
     old = work / "old names"
     old.mkdir()
     for name in ("widget.zip","widget-1.1.9.zip","widget-1.1.10.zip"):

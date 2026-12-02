@@ -81,18 +81,21 @@ internal sealed partial class Engine {
         RequireShortcutBackup();
         using(var guard=Lock()){
             if(File.Exists(Journal))throw new IOException("请先恢复未完成的事务。");
-            if(import!=null && !import.EndsWith(".rac",StringComparison.OrdinalIgnoreCase)){
-                ShortcutSnapshot data;byte[] imported=ReadKeys(import,out data);
-                NewArchive(path,ArchiveKeys(imported,data));return;
-            }
-            var info=new ShortcutSnapshot{created=DateTimeOffset.UtcNow.ToString("o")};
-            if(import==null){
-                byte[] rotate=Bytes(RotateValue),picker=Bytes(PickerValue);
-                info.rotate=rotate==null?1:BitConverter.ToInt32(rotate,0);
-                info.picker=picker==null?119:BitConverter.ToInt32(picker,4);
-            }
-            NewArchive(path,ArchiveKeys(Rac(import??profile),info));
+            NewArchive(path,CaptureKeys(import));
         }
+    }
+    byte[] CaptureKeys(string import){
+        if(import!=null && !import.EndsWith(".rac",StringComparison.OrdinalIgnoreCase)){
+            ShortcutSnapshot data;byte[] imported=ReadKeys(import,out data);
+            return ArchiveKeys(imported,data);
+        }
+        var info=new ShortcutSnapshot{created=DateTimeOffset.UtcNow.ToString("o")};
+        if(import==null){
+            byte[] rotate=Bytes(RotateValue),picker=Bytes(PickerValue);
+            info.rotate=rotate==null?1:BitConverter.ToInt32(rotate,0);
+            info.picker=picker==null?119:BitConverter.ToInt32(picker,4);
+        }
+        return ArchiveKeys(Rac(import??profile),info);
     }
     internal void RestoreKeys(string path){
         using(var guard=Lock()){

@@ -24,7 +24,7 @@ internal sealed class State {
 }
 internal sealed class Change {public string key,prior,next;}
 internal sealed partial class Engine {
-    internal const string Version="0.4.3";
+    internal const string Version="0.5.2";
     const string BridgeName="StylosCanvasFilter.dll", ExeName="Stylos.exe";
     internal const string Legacy258="73906da16050ced70d7bbc38ce7dcbc7b92cd193888c57ddff34b6162b517b5e";
     const string StateName=".stylos-plugins/installed-v2.json";
@@ -240,7 +240,7 @@ internal sealed partial class Engine {
                 (different?"完整对照通过，仅 LAA / PE 校验和不同；应用时将保留。":"受管文件校验通过。");
         }
     }
-    void ApplyLocked(Selection s,State old,bool setup){
+    void ApplyLocked(Selection s,State old,bool setup,bool updateBindings=true){
         if(s.revision!=Digest(Resolve(StateName)))throw new IOException("安装状态已改变，请刷新。");
         var active=Dependencies.Ordered(s);
         if(active.Any(p=>active.Any(q=>Conflict(p,q))))throw new InvalidDataException("插件启用冲突。");
@@ -259,6 +259,7 @@ internal sealed partial class Engine {
         if(native)files[BridgeName]=Resource("bridge");
         var ini=new StringBuilder();var modules=active.Where(p=>p.module!=null).ToList();
         ini.AppendLine("[Features]").AppendLine("ShortcutBackup="+(active.Any(p=>p.managerFeature=="shortcut-backup")?"1":"0"));
+        ini.AppendLine("ConfigBackup="+(active.Any(p=>p.managerFeature=="config-backup")?"1":"0"));
         ini.AppendLine("[Modules]").AppendLine("Count="+modules.Count);
         var prerequisites=new Dictionary<string,HashSet<string>>();
         foreach(var p in active){
@@ -306,7 +307,7 @@ internal sealed partial class Engine {
             files[ManagerName]=me;files[".stylos-plugins/manager.sha256"]=Encoding.ASCII.GetBytes(Hash(me));
         }
         next.shortcutDefaultsApplied=old.shortcutDefaultsApplied;
-        if(native && File.Exists(profile)){
+        if(updateBindings && native && File.Exists(profile)){
             char key;byte[] prior=Bytes(profile),bound=prior;
             bool firstProfile=old.shortcutDefaultsApplied==false || !File.Exists(Resolve(StateName)) ||
                 (old.shortcutDefaultsApplied==null && old.managerShortcut==0);
@@ -326,7 +327,7 @@ internal sealed partial class Engine {
                 }
             }
             next.shortcutDefaultsApplied=true;verified["@profile"]=Hash(prior);files["@profile"]=bound;
-        }else if(native)next.shortcutDefaultsApplied=false;
+        }else if(updateBindings && native)next.shortcutDefaultsApplied=false;
         files[StateName]=Encode(next);CommitFiles(files,verified);s.revision=Digest(Resolve(StateName));
     }
     public void Apply(Selection s,bool setup=false){

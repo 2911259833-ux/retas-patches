@@ -267,7 +267,15 @@
 !/stylos/background-tasks/*.json
 !/stylos/background-tasks/README.md
 
+!/stylos/config-backup/
+!/stylos/config-backup/*.json
+!/stylos/config-backup/README.md
+
+!/stylos/environment-backup/
+!/stylos/environment-backup/*.json
+!/stylos/environment-backup/README.md
 !/tests/plugins/verify_background_tasks.c
+!/tests/plugins/verify_config_backup.cs
 
 !/stylos/motion-check/third_party/
 !/stylos/motion-check/third_party/lz4/

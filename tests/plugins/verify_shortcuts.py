@@ -115,7 +115,7 @@ def verify(manager, base, plugins):
         struct.pack_into("<I",data,pe+88,0)
         exe.write_bytes(data)
         run("--verify")
-        run("--install",find_package(plugins,"Stylos-Shortcut-Backup-x86.zip"),find_package(plugins,"Stylos-Extended-Shortcuts-x86.zip"))
+        run("--install",find_package(plugins,"Stylos-ConfigBackup-x86.zip"),find_package(plugins,"Stylos-Shortcut-Backup-x86.zip"),find_package(plugins,"Stylos-Extended-Shortcuts-x86.zip"))
         assert exe.read_bytes()[pe+22] & 32 == large
         archive = work/"version.skeys"
         run("--backup-keys",archive)

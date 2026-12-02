@@ -3,12 +3,13 @@
 #include <commctrl.h>
 #include <wchar.h>
 #include "modules.h"
-enum { Manager=0x6e63, Preferences=40048 };
+enum { Manager=0x6e63, BackupManager=0x6e78, Preferences=40048 };
 static HWND frame;
 static HMODULE host;
 BOOL RetasDispatch(HWND,UINT,WPARAM,LPARAM,BOOL,LRESULT *);
 static WCHAR path[MAX_PATH];
 static BOOL registered;
+extern BOOL configBackupEnabled;
 __declspec(dllexport) BOOL CanvasInputOwned(void){return TRUE;}
 static HMENU currentMenu;
 static void label_native_plugin_path(HWND dialog){
@@ -41,13 +42,18 @@ static void menu(HWND window){
     int i=find_item(main,Preferences,&parent);if(i<0)return;
     if(GetMenuState(parent,Manager,MF_BYCOMMAND)==(UINT)-1 &&
        !InsertMenuW(parent,i+1,MF_BYPOSITION|MF_STRING,Manager,L"插件管理器…"))return;
+    if(configBackupEnabled && GetMenuState(parent,BackupManager,MF_BYCOMMAND)==(UINT)-1){
+        int pos=find_item(parent,Manager,&parent);
+        if(pos>=0)InsertMenuW(parent,pos+1,MF_BYPOSITION|MF_STRING,BackupManager,L"配置备份管理器…");
+    }
     currentMenu=main;
 }
 void AttachShortcutTools(HWND dialog);
 BOOL DispatchShortcutControl(HWND frame, const MSG* message);
-static void launch(HWND w){
+static void launch(HWND w,BOOL backup){
+    WCHAR args[]=L"StylosPluginManager.exe --config-backups";
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={0};
-    if(CreateProcessW(path,NULL,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
+    if(CreateProcessW(path,backup?args:NULL,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
     else MessageBoxW(w,L"请重新安装 Stylos 插件管理器。",L"插件管理器",MB_ICONERROR);
 }
 static LRESULT CALLBACK frame_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
@@ -57,11 +63,13 @@ static LRESULT CALLBACK frame_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
   }
     LRESULT api;
     if(RetasDispatch(w,msg,wp,lp,TRUE,&api))return api;
-    if(msg==WM_COMMAND && !lp && LOWORD(wp)==Manager){launch(w);return 0;}
+    if(msg==WM_COMMAND && !lp && LOWORD(wp)==Manager){launch(w,FALSE);return 0;}
+    if(msg==WM_COMMAND && !lp && LOWORD(wp)==BackupManager && configBackupEnabled){launch(w,TRUE);return 0;}
     if((msg==WM_INITMENU || (msg==WM_COMMAND && LOWORD(wp)==40049)))menu(w);
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(w,frame_proc,id);frame=NULL;currentMenu=NULL;}
     LRESULT result=DefSubclassProc(w,msg,wp,lp);
     if(msg==WM_INITMENUPOPUP)EnableMenuItem((HMENU)wp,Manager,MF_BYCOMMAND|MF_ENABLED);
+    if(msg==WM_INITMENUPOPUP && configBackupEnabled)EnableMenuItem((HMENU)wp,BackupManager,MF_BYCOMMAND|MF_ENABLED);
     return result;
 }
 typedef struct {int cmd; WORD key,mod;} Binding;
@@ -131,6 +139,22 @@ static void load_binding(void){
     registered =
         shortcut_api_v2.registration.link(Manager, "EDIT_PLUGIN_MANAGER");
 }
+static const WCHAR backupKeyPath[]=L"Software\\RETAS\\ConfigBackup";
+static DWORD WINAPI backup_key(void){
+    DWORD key=0,n=sizeof key;
+    return RegGetValueW(HKEY_CURRENT_USER,backupKeyPath,L"Shortcut",RRF_RT_REG_DWORD,NULL,&key,&n)==ERROR_SUCCESS?key:0;
+}
+static BOOL WINAPI valid_backup_key(DWORD key){
+    return !key || (key<=0x7ff && LOBYTE(key)>=8 && LOBYTE(key)!=VK_SHIFT && LOBYTE(key)!=VK_CONTROL && LOBYTE(key)!=VK_MENU);
+}
+static BOOL WINAPI save_backup_key(DWORD key){
+    return valid_backup_key(key) && RegSetKeyValueW(HKEY_CURRENT_USER,backupKeyPath,L"Shortcut",REG_DWORD,&key,sizeof key)==ERROR_SUCCESS;
+}
+static BOOL WINAPI invoke_backup(const MSG *m){
+    if(!frame)return FALSE;
+    if(!(m->lParam&(1u<<30)))PostMessageW(frame,WM_COMMAND,BackupManager,0);
+    return TRUE;
+}
 BOOL WINAPI PluginManagerMessage(MSG *message,HWND w,UINT lo,UINT hi){
     if(!host){
         host=GetModuleHandleW(NULL);
@@ -139,6 +163,11 @@ BOOL WINAPI PluginManagerMessage(MSG *message,HWND w,UINT lo,UINT hi){
         if(leaf && leaf-path+24<MAX_PATH)wcscpy(leaf+1,L"StylosPluginManager.exe");
         else path[0]=0;
         LoadModules();
+        if(configBackupEnabled){
+            extern RetasShortcutsV2 shortcut_api_v2;
+            RetasToolShortcut shortcut={BackupManager,L"配置备份管理器",backup_key,valid_backup_key,save_backup_key,0};
+            shortcut_api_v2.registration.control(&shortcut,invoke_backup);
+        }
     }
     register_command();load_binding();
     for(LoadedPlugin *p=modules;p;p=p->next)if(p->callbacks.before_message)p->callbacks.before_message(w,lo,hi);

@@ -11,7 +11,7 @@ using System.Web.Script.Serialization;
 internal sealed class Shortcut {public string command,candidates;public int modifiers;}
 internal sealed class Plugin {
     public int schema, order, legacyPage;
-    public string id,name,version,host,module,settings,exclusive,managerFeature;
+    public string id,name,version,host,module,settings,exclusive,managerFeature,backupTitle;
     public string author;
     public string[] files,assets,conflicts,compatibleHosts,tags,authors;
     public Dependency[] requires;
@@ -203,7 +203,8 @@ internal static class Packages {
                 s.modifiers<0 || s.modifiers>7)throw new InvalidDataException("快捷键声明无效。");
         if(!p.files.All(n=>Leaf(n) && members.ContainsKey("files/"+n)) || !p.conflicts.All(Id))
             throw new InvalidDataException("插件文件或冲突声明无效。");
-        if(p.managerFeature!=null && p.managerFeature!="shortcut-backup")throw new InvalidDataException("未知的管理器功能。");
+        if(p.backupTitle!=null && (p.module==null || String.IsNullOrWhiteSpace(p.backupTitle) || p.backupTitle.Length>80 || p.backupTitle.Any(Char.IsControl)))throw new InvalidDataException("备份控件声明无效。");
+        if(p.managerFeature!=null && !new[]{"shortcut-backup","config-backup","environment-backup"}.Contains(p.managerFeature))throw new InvalidDataException("未知的管理器功能。");
         if(p.managerFeature==null && p.module==null && p.files.Length==0 && !members.ContainsKey("layout.json"))
             throw new InvalidDataException("空插件包没有模块、文件或插入位置。");
         p.hash=Hash(bytes);p.archive=bytes;p.members=members;return p;

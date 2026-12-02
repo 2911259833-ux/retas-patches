@@ -314,7 +314,7 @@ static INT_PTR CALLBACK editor_proc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
     render(d);
   }
   if (id == 115 &&
-      DialogBoxW(module, MAKEINTRESOURCEW(102), d, backup_proc) == 1) {
+      open_config_backups(d)) {
     render(d);
   }
   if (id == 131 &&
