@@ -38,8 +38,6 @@ static Construct construct;
 static Method destroy, flush, unlock;
 static Query length;
 static Pointer lock_bytes;
-static Serialize copy_path;
-static Method destroy_path;
 static BYTE* host_base;
 static Serialize set_path;
 static NativePath native_path;
@@ -50,21 +48,23 @@ static RetasBeginCommit seal;
 static RetasReviseQueued revise;
 
 BOOL try_native(void (*body)(void*), void* context);
-typedef struct CelImage CelImage;
-static void free_image(CelImage* image);
+typedef void(CELCALL* Block)(void*,void*,DWORD);
+static Block write_archive, attach_archive;
+static Set archive_mode;
+static Pointer detach_archive;
 enum { MiB = 1048576, QueueLimit = 192 * MiB };
 typedef struct Job {
   struct Job* next;
   WCHAR path[MAX_PATH];
-  DWORD ticket, length, footprint, capture_us, encode_us, preview_us;
+  DWORD ticket, length, footprint, capture_us, preview_us;
   BOOL missing_preview, cache_hit, cache_eligible;
-  SRWLOCK image_lock;
-  CelImage* image;
+  BYTE* geometry;
+  DWORD geometry_size;
   PreviewInput settings;
   LONG refs;
   BYTE* bytes;
 } Job;
-// A worker only touches detached geometry. Remove bindings when the
+// Workers only touch immutable archive bytes. Remove bindings when the
 // host destroys a document, including when it reuses the same address.
 typedef struct Binding {
   struct Binding* next;
@@ -110,7 +110,7 @@ static void show_notices(HWND w) {
 
 static void drop(Job* j) {
   if (j && !InterlockedDecrement(&j->refs)) {
-    free_image(j->image);
+    if (j->geometry) HeapFree(GetProcessHeap(),0,j->geometry);
     if (j->bytes)
       HeapFree(GetProcessHeap(), 0, j->bytes);
     HeapFree(GetProcessHeap(), 0, j);
@@ -282,23 +282,33 @@ typedef struct {
   void* file;
 } Restore;
 
+typedef struct {
+  Restore* restore;
+  DWORD archive[0xac/4];
+} ReadCapture;
+static void read_records(void* data) {
+  ReadCapture* reader=data;
+  Restore* r=reader->restore;
+  DWORD* ar=reader->archive;
+  write_archive(ar,r->job->geometry,r->job->geometry_size);
+  flush(ar);
+  void* backing=detach_archive(ar);
+  archive_mode(ar,10);
+  attach_archive(ar,backing,r->job->geometry_size);
+  set_path(r->doc,r->file);
+  // CCelDoc::Serialize's native read branch includes the header, base info,
+  // layer records and selected layer. It reads the same bytes as a disk open.
+  ((Serialize)cel[0x5c/4])(r->doc,ar);
+  ((Method)cel[0x3c/4])(r->doc);
+  r->file=NULL;
+}
 static void restore_layers(void* arg) {
-  Restore* r = arg;
-  const BYTE* model = r->job->image->model;
-  set_path(r->doc, r->file);
-  // The native reader restores the format, accepted version, base info,
-  // layer order and active layer on a newly opened document.
-  memcpy((BYTE*)r->doc + 0x48, model + 0x48, 2);
-  memcpy((BYTE*)r->doc + 0x4a, model + 0x48, 2);
-  memcpy((BYTE*)r->doc + 0x58, model + 0x58, 4);
-  if (!copy_geometry(r->doc, model))
-    return;
-  ((Method)cel[0x3c / 4])(r->doc);
-  r->file = NULL;  // restoration completed
+  ReadCapture reader={.restore=arg};
+  construct(reader.archive,9,512000);
+  guarded_archive(reader.archive,destroy,read_records,&reader);
 }
 static void release_restore(void* arg) {
-  Restore* r = arg;
-  ReleaseSRWLockExclusive(&r->job->image_lock);
+  Restore* r=arg;
   drop(r->job);
 }
 static int CELCALL open_doc(void* doc, void* file) {
@@ -318,7 +328,6 @@ static int CELCALL open_doc(void* doc, void* file) {
     forget(doc);
     return original_open(doc, file);
   }
-  AcquireSRWLockExclusive(&r.job->image_lock);
   guarded_call(restore_layers, release_restore, &r);
   return r.file == NULL;
 }
@@ -389,10 +398,11 @@ static int CELCALL save_doc(void* doc, void* file) {
   BOOL valid = filename(file ? file : (BYTE*)doc + 16, path);
   if (!frame)
     EnumThreadWindows(ui_thread, find_frame, 0);
-  if (!file && valid && frame && !exiting && !((Query)cel[0x1c / 4])(doc)) {
+  const WCHAR* ext = valid ? wcsrchr(path,L'.') : NULL;
+  BOOL editable_archive = ext && (!_wcsicmp(ext,L".dga") || !_wcsicmp(ext,L".cel"));
+  if (!file && editable_archive && frame && !exiting && !((Query)cel[0x1c / 4])(doc)) {
     LARGE_INTEGER start;
     QueryPerformanceCounter(&start);
-    SIZE_T before = private_bytes();
     Job* job = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*job));
     if (job) {
       job->refs = 1;
@@ -414,12 +424,10 @@ static int CELCALL save_doc(void* doc, void* file) {
              sizeof(job->settings.drawing));
       __asm__ volatile("fnstcw %0" : "=m"(job->settings.fp_control));
       job->settings.mxcsr = _mm_getcsr();
-      job->image = clone_image(doc);
-      SIZE_T after = private_bytes();
-      SIZE_T growth = after > before ? after - before : 0;
-      job->footprint = growth > MiB ? (DWORD)growth : MiB;
+      BOOL captured=capture_image(job,doc);
+      job->footprint=max(1u,job->geometry_size);
       job->capture_us = elapsed_us(start);
-      if (job->image && submit(job, doc)) {
+      if (captured && submit(job, doc)) {
         ((Method)cel[0x3c / 4])(doc);
         ((Set)cel[0x14 / 4])(doc, 0);
         ((Method)cel[0x0c / 4])(doc);
@@ -560,9 +568,9 @@ static DWORD persist(Job* j, BOOL shutdown_drain, BOOL* recovered) {
   WCHAR detail[96];
   swprintf(
       detail, ARRAYSIZE(detail),
-      L"已写入 %lu KiB · 前台复制 %lu.%lu ms · 后台编码 %lu ms（%ls %lu ms）",
+      L"已写入 %lu KiB · 前台快照 %lu.%lu ms · %ls %lu ms",
       (j->length + 1023) / 1024, j->capture_us / 1000, j->capture_us / 100 % 10,
-      j->encode_us / 1000, j->cache_hit ? L"复用动检胶片预览" : L"预览",
+      j->cache_hit ? L"复用胶片预览" : L"后台预览",
       j->preview_us / 1000);
   tasks->progress(j->ticket, j->length, j->length, detail);
   return 0;
@@ -600,7 +608,7 @@ static DWORD WINAPI writer(void* unused) {
     BOOL recovered = FALSE;
     // Even an interrupted ticket can need a complete recovery file.
     if (!j->bytes)
-      tasks->progress(j->ticket, 0, 1, L"序列化图层");
+      tasks->progress(j->ticket, 0, 1, L"生成内嵌预览");
     while (!j->bytes && !encode_image(j)) {
       if (MessageBoxW(NULL,
                       L"后台编码未完成，快照仍在内存中。重试编码，或取消并放弃"
@@ -688,8 +696,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   flush = PROC("?DoFlush@RCArchive@@QAEXXZ");
   length = PROC("?GetLength@RCArchive@@QBEHXZ");
   lock_bytes = PROC("?Lock@RCArchiveMem@@QAEPAXXZ");
-  copy_path = PROC("??0RCFilePath@@QAE@ABV0@@Z");
-  destroy_path = PROC("??1RCFilePath@@UAE@XZ");
+  write_archive=PROC("?Write@RCArchive@@QAEXPBXI@Z");
+  attach_archive=PROC("?Attach@RCArchiveMem@@QAEXPAURTHANDLE__@@I@Z");
+  detach_archive=PROC("?Dettach@RCArchiveMem@@QAEPAURTHANDLE__@@XZ");
+  archive_mode=PROC("?SetMode@RCArchiveMem@@QAEXH@Z");
   unlock = PROC("?Unlock@RCArchiveMem@@QAEXXZ");
   set_path = PROC("?SetDocumentFilePath@RCDocument@@QAEXAAVRCFilePath@@@Z");
 #undef PROC
@@ -700,7 +710,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
       host->service(RETAS_BACKGROUND_PROVIDER);
   if (!reg || !tasks || !seal || !revise || !original_save || !original_open ||
       !construct || !destroy || !flush || !length || !lock_bytes || !unlock ||
-      !native_path || !copy_path || !destroy_path || !set_path)
+      !native_path || !write_archive || !attach_archive || !detach_archive || !archive_mode || !set_path)
     return FALSE;
   ui_thread = GetCurrentThreadId();
   if (!QueryPerformanceFrequency(&frequency))
@@ -724,7 +734,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
       CloseHandle(thread);
       RetasWhenOptionalReady when = host->service(RETAS_OPTIONAL_DEPENDENCY);
       if (when)
-        when(L"motion-check", link_motion_cache);
+        when(L"cel-cache", link_motion_cache);
       return TRUE;
     }
   }
