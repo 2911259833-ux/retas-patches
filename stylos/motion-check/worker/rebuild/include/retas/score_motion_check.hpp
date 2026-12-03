@@ -51,6 +51,12 @@ struct PreparedMotionCel {
     bool missing{};
 };
 
+// Composite verified prepared runs in native paint order directly into the
+// unscaled, opaque BGRX surface shared by playback and the exposure cache.
+void render_stylos_bgrx(int width, int height, const MotionCheckSettings&,
+    std::span<const PreparedMotionCel* const> layers, std::span<std::uint8_t> pixels,
+    const std::function<void(size_t,const std::function<void(size_t)>&)>& parallel);
+
 // Snapshots Score data, CF06 entries, paths, settings and codec descriptors.
 // Files are loaded lazily (ShowAll also probes them for page dimensions).
 // No borrowed document/root survives construction. Commands1/2 navigate
@@ -78,6 +84,9 @@ public:
     using SourceVisitor = std::function<void(const std::filesystem::path&,std::span<const std::uint8_t>)>;
     using CelLookup = std::function<const PreparedMotionCel&(const std::filesystem::path&)>;
     std::vector<std::filesystem::path> cel_paths(std::size_t frame,bool* missing=nullptr) const;
+    // Index among the enabled columns captured by this session. A blank has
+    // no value; an unresolved exposure has an empty path.
+    std::optional<std::filesystem::path> column_path(std::size_t frame, std::size_t column) const;
     PreparedMotionCel prepare_cel(const std::filesystem::path&,const SourceVisitor&) const;
     using Parallel = std::function<void(size_t,const std::function<void(size_t)>&)>;
     Raster render_frame(std::size_t frame,const SourceVisitor& = {},std::stop_token = {},const CelLookup& = {},const Parallel& = {}) const;

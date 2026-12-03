@@ -77,7 +77,7 @@ static bool store_pixels(const fs::path& dir,const fs::path& path,int w,int h,
     return encode_playback_block(&header,pixels.data(),DWORD(pixels.size()),packed.data(),capacity) &&
            store_cache_file(dir.c_str(),path.c_str(),&header,sizeof(header),packed.data(),header.size,disk_mib);
 }
-static bool cached_pixels(const fs::path& path,int w,int h,std::vector<BYTE>* output=nullptr,DWORD upgrade_mib=0){
+static bool cached_pixels(const fs::path& path,int w,int h,std::span<BYTE> output={},DWORD upgrade_mib=0){
     CacheInput file(path);Header header{};
     const auto size=size_t(w)*h*4;
     if(!file.read(&header,sizeof(header)) || header.w!=DWORD(w) || header.h!=DWORD(h) ||
@@ -85,21 +85,23 @@ static bool cached_pixels(const fs::path& path,int w,int h,std::vector<BYTE>* ou
     if(header.magic==FrameLz4){
         if(!playback_block_size(DWORD(size),header.size))return false;
     }else if(header.magic!=FrameZlib || header.size>compressBound(uLong(size)))return false;
-    std::vector<BYTE> packed(header.size),raw(size);
+    std::vector<BYTE> scratch;
+    if(output.empty()){scratch.resize(size);output=scratch;}
+    if(output.size()!=size)return false;
+    std::vector<BYTE> packed(header.size);
     if(!file.read(packed.data(),header.size))return false;
     if(header.magic==FrameLz4){
-        if(!decode_playback_block(&header,packed.data(),raw.data(),DWORD(size)))return false;
+        if(!decode_playback_block(&header,packed.data(),output.data(),DWORD(size)))return false;
     }else{
         uLongf length=uLongf(size);
-        if(uncompress(raw.data(),&length,packed.data(),header.size)!=Z_OK || length!=size ||
-           fingerprint(raw)!=std::to_array(header.digest))return false;
+        if(uncompress(output.data(),&length,packed.data(),header.size)!=Z_OK || length!=size ||
+           fingerprint(output)!=std::to_array(header.digest))return false;
         if(upgrade_mib){
             file.close();
-            try{store_pixels(path.parent_path(),path,w,h,raw,upgrade_mib);}
+            try{store_pixels(path.parent_path(),path,w,h,output,upgrade_mib);}
             catch(const std::bad_alloc&){/* The verified legacy frame is still usable. */}
         }
     }
-    if(output)*output=std::move(raw);
     return true;
 }
 struct DrawingHeader {DWORD magic,runs,pixels,packed;Hash checksum;};

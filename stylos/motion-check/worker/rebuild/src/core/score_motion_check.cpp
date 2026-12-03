@@ -63,6 +63,24 @@ std::uint64_t raster_storage(int w,int h){return std::uint64_t((w+255)/256)*((h+
 int scaled(int n,double s){const auto v=legacy_rt_double_to_int(numeric_detail::binary64(numeric_detail::binary64(n*s)*.01));if(!v)throw std::invalid_argument("Invalid Score MotionCheck scale");return *v;}
 void settings_valid(const MotionCheckSettings& s){if(!std::isfinite(s.scale)||s.scale<=0||s.scale>10000||s.pause_time<0||s.pause_time>3600)throw std::invalid_argument("Invalid Score MotionCheck scale/pause");}
 std::vector<int> stretch(int source,int destination){std::vector<int> indices(std::size_t(destination),0);int at{},error=destination;for(auto& i:indices){i=at;at+=source/destination;error-=source%destination;if(error<0){error+=destination;++at;}}return indices;}
+PreviewPixel stylos_blend(PreviewPixel d, PreviewPixel s, bool darken) {
+  if (s.a != 255) {
+    const auto p = vector_render_detail::byte_sink::straight(
+        Pixel::rgba8(s.r, s.g, s.b, s.a));
+    s = {std::uint8_t(p.r >> 8), std::uint8_t(p.g >> 8), std::uint8_t(p.b >> 8),
+         s.a};
+  }
+  if (darken)
+    return {std::min(d.r, s.r), std::min(d.g, s.g), std::min(d.b, s.b),
+            std::max(d.a, s.a)};
+  return stylos260::behind(d, s);
+}
+std::uint8_t stylos_display(unsigned value, unsigned bg, unsigned alpha) {
+  return alpha ? std::uint8_t(std::max(
+                     0, int(value) - int(((255 - alpha) * (255 - bg)) >> 8)))
+               : std::uint8_t(bg);
+}
+
 //68C6D0, crop=null: complement cache -> explicit background -> per-physical
 //256-tile integer reduction/stretch. Scale>=100 affects presentation only.
 Raster bitmap(const Raster& raw,const MotionCheckSettings& settings,ScoreMotionRenderer renderer,Budget& budget,const ScoreMotionCheckSession::Parallel& parallel){
@@ -76,7 +94,7 @@ Raster bitmap(const Raster& raw,const MotionCheckSettings& settings,ScoreMotionR
         const unsigned a=pixel.a>>8;
         if(!a)return background;
         const auto channel=[&](unsigned value,unsigned bg){
-            return unsigned(std::max(0,int(value>>8)-int(((255-a)*(255-(bg>>8)))>>8)));
+            return stylos_display(value>>8,bg>>8,a);
         };
         return Pixel::rgba8(channel(pixel.r,background.r),channel(pixel.g,background.g),channel(pixel.b,background.b));
     };
@@ -102,6 +120,54 @@ Raster bitmap(const Raster& raw,const MotionCheckSettings& settings,ScoreMotionR
     return result;
 }
 }
+void render_stylos_bgrx(int width, int height,
+                        const MotionCheckSettings& settings,
+                        std::span<const PreparedMotionCel* const> layers,
+                        std::span<std::uint8_t> out,
+                        const ScoreMotionCheckSession::Parallel& parallel) {
+  extent(width, height);
+  if (out.size() != size_t(width) * height * 4)
+    throw std::invalid_argument("Invalid preview surface");
+  const std::uint8_t bg[]{std::uint8_t(settings.background >> 16),
+                          std::uint8_t(settings.background >> 8),
+                          std::uint8_t(settings.background)};
+  parallel((height + 63) / 64, [&](size_t band) {
+    const int top = int(band) * 64, bottom = std::min(height, top + 64);
+    auto* first = out.data() + size_t(top) * width * 4;
+    auto* end = out.data() + size_t(bottom) * width * 4;
+    for (auto* p = first; p < end; p += 4) {
+      p[0] = p[1] = p[2] = 255;
+      p[3] = 0;
+    }
+    for (const auto* cel : layers) {
+      auto run =
+          std::lower_bound(cel->runs.begin(), cel->runs.end(), top,
+                           [](const auto& item, int y) { return item.y < y; });
+      for (; run != cel->runs.end() && run->y < bottom; ++run) {
+        auto* p = out.data() + (size_t(run->y) * width + run->x) * 4;
+        for (size_t i = run->begin; i < run->end; ++i, p += 4) {
+          auto ink = stylos_blend({p[2], p[1], p[0], p[3]}, cel->pixels[i],
+                                  settings.darken);
+          p[0] = ink.b;
+          p[1] = ink.g;
+          p[2] = ink.r;
+          p[3] = ink.a;
+        }
+      }
+    }
+    if (bg[0] == 255 && bg[1] == 255 && bg[2] == 255) {
+      // Transparent pixels were initialized to white.
+      for (auto* p = first; p < end; p += 4)
+        p[3] = 0;
+    } else
+      for (auto* p = first; p < end; p += 4) {
+        for (int c = 0; c < 3; ++c)
+          p[c] = stylos_display(p[c], bg[c], p[3]);
+        p[3] = 0;
+      }
+  });
+}
+
 struct ScoreMotionCheckSession::State {
     std::optional<std::vector<std::filesystem::path>> live_sources;
     bool live_missing{};
@@ -148,16 +214,41 @@ struct ScoreMotionCheckSession::State {
         if(!std::filesystem::is_regular_file(status))throw std::invalid_argument("Score MotionCheck source must be a direct regular file");
         std::ifstream file(path,std::ios::binary|std::ios::ate);if(!file)throw std::runtime_error("Cannot open Score MotionCheck source");
         const auto size=file.tellg();if(size<0||size>std::streamoff(max_bytes))throw std::length_error("Score MotionCheck source exceeds512MiB");
-        budget.allocate(std::uint64_t(size));budget.visit(std::uint64_t(size));Bytes bytes(static_cast<std::size_t>(size));file.seekg(0);
-        if(!file.read(reinterpret_cast<char*>(bytes.data()),size))throw std::runtime_error("Short Score MotionCheck source read");
-        if(visit)visit(path,bytes);
         const auto ext=extension(path);
+        const bool base_only=paper_only && !visit && (ext=="dga" || ext=="cel");
+        std::size_t needed=static_cast<std::size_t>(size);
+        if (base_only) {
+            // The document header is magic/version, a preview section, then
+            // the base section. The layer archive is irrelevant to paper size.
+            const auto section_end=[&](size_t offset) {
+                if (offset>size_t(size) || size_t(size)-offset<4)
+                    throw FormatError(offset,"Truncated CEL header");
+                std::array<std::uint8_t,4> length{};
+                file.seekg(std::streamoff(offset));
+                if (!file.read(reinterpret_cast<char*>(length.data()),4))
+                    throw std::runtime_error("Short Score MotionCheck header read");
+                size_t n=Reader(length).u32();
+                if(n>size_t(size)-offset-4)throw FormatError(offset,"Truncated CEL section");
+                return offset+4+n;
+            };
+            needed=section_end(section_end(6));
+        }
+        budget.allocate(needed);budget.visit(needed);Bytes bytes(needed);file.seekg(0);
+        if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(needed)))throw std::runtime_error("Short Score MotionCheck source read");
+        if(visit)visit(path,bytes);
         if(paper_only&&(ext=="dga"||ext=="cel")){
             BatchDecodedImage header;
             header.data.base=decode_cel_base(bytes);
             return header;
         }
         const auto* codec=codecs.find(ext);if(!codec||!codec->decode)throw std::invalid_argument("No Score MotionCheck source decoder");
+        if(paper_only && codec->paper){
+            if(auto base=codec->paper(bytes)){
+                BatchDecodedImage header;
+                header.data.base=std::move(*base);
+                return header;
+            }
+        }
         auto image=codec->decode(ext,bytes,budget.stop);modal_detail::poll(budget.stop);modal_detail::data_charge(image.data,budget.bytes);
         const auto& data=image.data;extent(data.base.width(),data.base.height());if(!std::isfinite(data.base.dpi)||data.base.dpi<=0||(renderer!=ScoreMotionRenderer::Stylos260&&data.has_unrendered_content())||data.unrestored_external_content)throw std::invalid_argument("Unsupported Score MotionCheck source content");
         for(const auto& layer:data.layers)for(const auto& plane:layer.planes)if(plane.raster){const auto& r=*plane.raster;
@@ -194,13 +285,9 @@ struct ScoreMotionCheckSession::State {
         return true;
     }
     void blend(Raster& raw,int x,int y,PreviewPixel s)const{
-        if(renderer==ScoreMotionRenderer::Stylos260){
-            const auto straight=vector_render_detail::byte_sink::straight(Pixel::rgba8(s.r,s.g,s.b,s.a));
-            s={std::uint8_t(straight.r>>8),std::uint8_t(straight.g>>8),std::uint8_t(straight.b>>8),s.a};
-        }
         const auto p=raw.pixel(x,y);PreviewPixel d{std::uint8_t(p.r>>8),std::uint8_t(p.g>>8),std::uint8_t(p.b>>8),std::uint8_t(p.a>>8)};
-        if(settings.darken)d={std::min(d.r,s.r),std::min(d.g,s.g),std::min(d.b,s.b),std::max(d.a,s.a)};
-        else if(renderer==ScoreMotionRenderer::Stylos260)d=stylos260::behind(d,s);
+        if(renderer==ScoreMotionRenderer::Stylos260)d=stylos_blend(d,s,settings.darken);
+        else if(settings.darken)d={std::min(d.r,s.r),std::min(d.g,s.g),std::min(d.b,s.b),std::max(d.a,s.a)};
         else if(d.a!=255)d=!d.a&&s.a==255?s:preview_behind(d,s);
         raw.set_pixel(x,y,Pixel::rgba8(d.r,d.g,d.b,d.a));
     }
@@ -215,11 +302,11 @@ struct ScoreMotionCheckSession::State {
         return result;
     }
     Raster render(std::size_t frame_index,const SourceVisitor& visitor,std::stop_token stop,const CelLookup& lookup={},const Parallel& parallel={})const{
-        Budget budget{retained,0,stop};extent(width,height);budget.allocate(raster_storage(width,height));Raster raw(width,height,32,dpi);bool missing{};
+        Budget budget{retained,0,stop};extent(width,height);budget.allocate(raster_storage(width,height));Raster raw(width,height,32,dpi);bool missing{},resolved{};
         const auto ordered=paths(frame_index,budget,missing);
         if(lookup){
             std::vector<const PreparedMotionCel*> layers;
-            for(const auto& path:ordered){auto& cel=lookup(path);missing|=cel.missing;layers.push_back(&cel);}
+            for(const auto& path:ordered){auto& cel=lookup(path);missing|=cel.missing;resolved|=!cel.missing;layers.push_back(&cel);}
             const auto composite=[&](Raster& band,int top,int bottom){
                 for(auto* cel:layers){
                     auto it=std::lower_bound(cel->runs.begin(),cel->runs.end(),top,[](const auto& run,int y){return run.y<y;});
@@ -236,9 +323,12 @@ struct ScoreMotionCheckSession::State {
             }else composite(raw,0,height);
         }else for(const auto& path:ordered){
             Budget local=budget;auto& cel=renderer==ScoreMotionRenderer::Stylos260?local:budget;
-            if(!visit_cel(path,cel,visitor,[&](int x,int y,PreviewPixel p){blend(raw,x,y,p);}))missing=true;
+            if(visit_cel(path,cel,visitor,[&](int x,int y,PreviewPixel p){blend(raw,x,y,p);}))resolved=true;
+            else missing=true;
         }
-        if(missing){
+        // An unresolved drawing contributes no pixels. Preserve the other
+        // tracks; reserve the missing-frame mark for wholly unresolved exposures.
+        if(missing && (renderer!=ScoreMotionRenderer::Stylos260 || !resolved)){
             // RCVOffscreen::DrawSegment width2/mode0 produces these six
             // integer vertices, then FillPolygon(flag1), without round dabs.
             budget.allocate(std::uint64_t((width+255)/256)*((height+255)/256)*8192);
@@ -338,6 +428,13 @@ std::vector<std::filesystem::path> ScoreMotionCheckSession::cel_paths(std::size_
     bool absent=false;auto paths=state_->paths(frame,budget,absent);
     if(missing)*missing=absent;
     return paths;
+}
+std::optional<std::filesystem::path> ScoreMotionCheckSession::column_path(
+    std::size_t frame, std::size_t column) const {
+  if (frame < state_->first || frame > state_->last)
+    throw std::out_of_range("Score frame outside range");
+  Budget budget{state_->retained, 0, {}};
+  return state_->source(state_->columns.at(column), frame, budget);
 }
 PreparedMotionCel ScoreMotionCheckSession::prepare_cel(const std::filesystem::path& path,const SourceVisitor& visitor)const{
     Budget budget{state_->retained,0,{}};

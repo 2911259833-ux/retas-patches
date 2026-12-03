@@ -23,6 +23,10 @@ struct BatchImageCodec {
     std::uint32_t category{1};bool ordinary_cel{true};
     std::function<BatchDecodedImage(std::string_view,std::span<const std::uint8_t>,std::stop_token)> decode;
     std::function<Bytes(std::string_view,const DocumentData&,const BatchImageContext&,std::stop_token)> encode;
+    // Optional cheap geometry probe. Return no value for images whose RETAS
+    // resources require full document restoration before determining paper size.
+    std::function<std::optional<BaseInfo>(std::span<const std::uint8_t>)> paper;
+
 };
 struct BatchImageCodecs {
     std::vector<BatchImageCodec> formats;

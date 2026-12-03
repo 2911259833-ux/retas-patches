@@ -283,6 +283,7 @@
 !/stylos/motion-check/third_party/lz4/LICENSE
 !/stylos/motion-check/src/playback_block.h
 !/stylos/motion-check/src/drawing_snapshot.h
+!/stylos/motion-check/src/journal_digest.h
 !/stylos/async-save/
 !/stylos/async-save/*.[ch]
 !/stylos/async-save/*.inc
@@ -334,3 +335,16 @@
 !/stylos/better-light-paging/*.[ch]
 !/stylos/better-light-paging/plugin.json
 !/stylos/better-light-paging/README.md
+
+!/stylos/motion-timeline/
+!/stylos/motion-timeline/*.[ch]
+!/stylos/motion-timeline/native_frames.S
+!/stylos/motion-timeline/*.rc
+!/stylos/motion-timeline/README.md
+!/stylos/motion-export/
+!/stylos/motion-export/*.[ch]
+!/stylos/motion-export/*.rc
+!/stylos/motion-export/*.sh
+!/stylos/motion-export/Build.ps1
+!/stylos/motion-export/README.md
+!/stylos/motion-check/worker/preview_session.hpp

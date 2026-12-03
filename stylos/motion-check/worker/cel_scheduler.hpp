@@ -20,7 +20,7 @@ private:
         std::vector<std::size_t> users;
         std::size_t remaining_users{};
         std::optional<Digest> digest;
-        std::optional<retas::PreparedMotionCel> drawing;
+        std::shared_ptr<const retas::PreparedMotionCel> drawing;
         std::exception_ptr error;
     };
     struct Exposure {
@@ -71,7 +71,7 @@ public:
             if(inputs.size()>=max_inputs)throw std::length_error("Too many frame inputs");
             inputs.push_back(*cel.digest);
         }
-        return cel.drawing.value();
+        return *cel.drawing;
     }
 
     template<class Prepare,class Render>

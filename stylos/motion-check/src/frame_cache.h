@@ -90,7 +90,9 @@ static BOOL motion_source_key(const wchar_t* path,const BYTE content[32],BYTE ou
 static BOOL exposure_key(const BYTE prefs[32],const BYTE context[3][32],const BYTE sources[][32],
                          DWORD count,BOOL missing,DWORD width,DWORD height,BYTE out[32]){
     const char format[]="Stylos-exposure-2";
-    DWORD fields[]={width,height,count,missing!=0};
+    // A partial exposure now has the same pixels as its resolved inputs.
+    // Its old whole-frame X entry used flag 1 and cannot be a cache hit.
+    DWORD fields[]={width,height,count,missing && count==0};
     Digest d;if(count>MaxFrameInputs||!hash_init(&d))return FALSE;
     BOOL ok=add(&d,format,sizeof(format))&&add(&d,fields,sizeof(fields))&&add(&d,prefs,32)
            &&add(&d,context,96)&&(!count||add(&d,sources,count*32));

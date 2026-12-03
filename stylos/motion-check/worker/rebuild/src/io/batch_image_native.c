@@ -44,12 +44,16 @@ int retas_read_png(const unsigned char* bytes,size_t size,struct retas_image_buf
 }
 struct jpeg_error {struct jpeg_error_mgr base;jmp_buf jump;struct retas_image_buffer* out;};
 static void jpeg_failure(j_common_ptr codec){struct jpeg_error* error=(struct jpeg_error*)codec->err;(*codec->err->format_message)(codec,error->out->error);longjmp(error->jump,1);}
-int retas_read_jpeg(const unsigned char* bytes,size_t size,struct retas_image_buffer* out){
+static int read_jpeg(const unsigned char* bytes,size_t size,struct retas_image_buffer* out,int header_only){
     struct jpeg_decompress_struct* codec=calloc(1,sizeof(*codec));struct jpeg_error* error=calloc(1,sizeof(*error));if(!codec||!error){free(codec);free(error);return 0;}codec->err=jpeg_std_error(&error->base);error->base.error_exit=jpeg_failure;error->out=out;
     if(setjmp(error->jump)){free(out->data);out->data=0;jpeg_destroy_decompress(codec);free(codec);free(error);return 0;}
     jpeg_create_decompress(codec);codec->mem->max_memory_to_use=32L*1024*1024;jpeg_mem_src(codec,bytes,(unsigned long)size);jpeg_read_header(codec,TRUE);codec->out_color_space=JCS_RGB;
     if(!codec->image_width||!codec->image_height||(unsigned long long)codec->image_width*codec->image_height>64ull*1024*1024){snprintf(out->error,sizeof(out->error),"JPEG exceeds64Mi pixels");jpeg_destroy_decompress(codec);free(codec);free(error);return 0;}
     out->dpi=144;if(codec->density_unit==1&&codec->X_density)out->dpi=codec->X_density;else if(codec->density_unit==2&&codec->X_density)out->dpi=codec->X_density*2.54;
+    if(header_only){
+        out->width=(int)codec->image_width;out->height=(int)codec->image_height;
+        jpeg_destroy_decompress(codec);free(codec);free(error);return 1;
+    }
     // Charge decoded output plus coefficient/row storage before libjpeg allocates it.
     if(!reserve_buffer(out,(size_t)codec->image_width*codec->image_height*(3u+2u*codec->num_components)+1048576)){
         jpeg_destroy_decompress(codec);free(codec);free(error);return 0;
@@ -57,6 +61,12 @@ int retas_read_jpeg(const unsigned char* bytes,size_t size,struct retas_image_bu
     jpeg_start_decompress(codec);out->width=(int)codec->output_width;out->height=(int)codec->output_height;out->size=(size_t)out->width*out->height*3;out->data=malloc(out->size);
     if(!out->data){jpeg_destroy_decompress(codec);free(codec);free(error);return 0;}
     while(codec->output_scanline<codec->output_height){JSAMPROW row=out->data+(size_t)codec->output_scanline*out->width*3;jpeg_read_scanlines(codec,&row,1);}jpeg_finish_decompress(codec);jpeg_destroy_decompress(codec);free(codec);free(error);return 1;
+}
+int retas_read_jpeg(const unsigned char* bytes,size_t size,struct retas_image_buffer* out){
+    return read_jpeg(bytes,size,out,0);
+}
+int retas_jpeg_header(const unsigned char* bytes,size_t size,struct retas_image_buffer* out){
+    return read_jpeg(bytes,size,out,1);
 }
 int retas_write_jpeg(const unsigned char* rgb,int width,int height,int quality,struct retas_image_buffer* out){
     struct jpeg_compress_struct* codec=calloc(1,sizeof(*codec));struct jpeg_error* error=calloc(1,sizeof(*error));unsigned long size=0;if(!codec||!error){free(codec);free(error);return 0;}codec->err=jpeg_std_error(&error->base);error->base.error_exit=jpeg_failure;error->out=out;
