@@ -1,0 +1,7 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Slide-Fill-x86.zip",
+  "resource": "stylos/slide-fill/preferences.rc",
+  "sources": ["stylos/slide-fill/slide_fill.c"],
+  "libraries": ["advapi32"]
+}

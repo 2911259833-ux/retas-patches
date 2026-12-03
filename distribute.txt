@@ -12,6 +12,7 @@ drag-zoom : on
 hold-rotate-eraser : on
 rotation-shortcuts : on
 hover-plane-picker : on
+slide-fill : on
 shortcut-backup : on
 extended-shortcuts : on
 multiple-instances : on

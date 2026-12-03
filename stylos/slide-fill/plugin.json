@@ -1,0 +1,5 @@
+{
+  "schema": 4, "host": "stylos-2.6.0-x86", "id": "slide-fill",
+  "name": "划动填充", "version": "1.1.0", "module": "module.dll",
+  "settings": "划动填充", "tags": ["作画", "填充"]
+}

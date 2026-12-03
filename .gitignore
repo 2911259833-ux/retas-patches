@@ -63,6 +63,11 @@
 !/better-canvas/zoom/anti-alias/src/*.def
 
 # Other maintained Stylos patches
+!/stylos/slide-fill/
+!/stylos/slide-fill/*.[ch]
+!/stylos/slide-fill/preferences.rc
+!/stylos/slide-fill/README.md
+!/tests/plugins/verify_slide_fill.c
 !/stylos/hover-plane-picker/
 !/stylos/hover-plane-picker/*.c
 !/stylos/hover-plane-picker/*.h

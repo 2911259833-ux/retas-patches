@@ -26,6 +26,7 @@
 | 沿屏幕轴翻转已旋转的画布 | [画布翻转](../../better-canvas/canvas-flip/README.md) |
 | 调整缩放画布时线条的显示效果 | [画布显示](anti-alias.md) |
 | 悬停识别描线或填色，并切换色槽 | [悬停选色平面](../../stylos/hover-plane-picker/README.md) |
+| 用油漆桶一笔划过多个封闭区域 | [划动填充](../../stylos/slide-fill/README.md) |
 | 按中割比对齐两张旋转或缩放过的参考图 | [中割对位](inbetween.md) |
 | 用原生 WinTab 驱动修正笔尖落点 | [原生数位板坐标修正](tablet-native.md) |
 | 用 Windows Ink 输入笔迹和笔压 | [Windows Ink 笔输入](windows-ink.md) |
