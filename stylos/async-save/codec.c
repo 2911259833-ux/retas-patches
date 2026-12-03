@@ -37,7 +37,7 @@ static void run_codec(void* arg) {
   Request* r = arg;
   BYTE* base = r->base;
   const PreviewInput* settings = r->input;
-  const BYTE* bytes = (const BYTE*)(settings + 1);
+  const BYTE* bytes = (const BYTE*)settings + preview_header(settings);
   HMODULE common = GetModuleHandleW(L"rcwCmn.dll");
 #define COMMON(t, name) ((t)GetProcAddress(common, name))
 #define IMPORT(t, rva) (*(t*)(base + (rva)))
@@ -123,6 +123,18 @@ static void run_codec(void* arg) {
     if (!layer)
       return;
     VIRTUAL(ObjectArg, layer, 0x40)(layer, in);
+    if (settings->protocol == ReferenceProtocol) {
+      // Match the native light-table loader before its first composite.
+      if ((family >> 28) != 1 && (family >> 28) != 2 && family != 0x40001000)
+        return;
+      BYTE row[0xac] = {0};
+      *(DWORD*)(row + 0xa8) = *(const DWORD*)(settings + 1);
+      if (*(int*)((BYTE*)layer + 0x28))
+        *(int*)((BYTE*)layer + 0x28) =
+            ((int(__thiscall*)(void*, DWORD))(base + 0x1fcbe0))(row, family);
+      if (family & 0x1000000)
+        *(int*)((BYTE*)layer + 0x40) = 100;
+    }
     VIRTUAL(Add, model, 0x78)(model, layer, -1);
   }
   *(int*)(model + 0x258) = current;
@@ -144,15 +156,21 @@ static void run_codec(void* arg) {
   typedef void(__thiscall * Thumbnails)(void*, void*, void*);
   typedef void(__cdecl * StoreComposite)(void*, void*, int);
   typedef void(__thiscall * Release)(void*, int);
+  BOOL reference = settings->protocol == ReferenceProtocol;
+  if (reference)
+    render.flags = settings->drawing[0] ? 0x200 : 0;
   void* composite = ((Render)(base + 0x40a10))(model, &render);
   if (!composite)
     return;
   IMPORT(Method, 0x5cf928)(out);
-  if (settings->compatible) {
+  if (reference) {
+    IMPORT(StoreComposite, 0x5cf890)(out, composite, settings->compression);
+  } else if (settings->compatible) {
     IMPORT(Mode, 0x5d0050)(out, 8);
     IMPORT(StoreComposite, 0x5cf890)(out, composite, settings->compression);
   }
-  ((Thumbnails)(base + 0x3cb90))(model, out, composite);
+  if (!reference)
+    ((Thumbnails)(base + 0x3cb90))(model, out, composite);
   IMPORT(Method, 0x5cfff0)(out);
   VIRTUAL(Release, composite, 0)(composite, 1);
   flush(out);
@@ -186,10 +204,13 @@ int WINAPI CelWorkerMain(HINSTANCE instance, HINSTANCE previous, LPSTR command,
   MEMORY_BASIC_INFORMATION info;
   if (!input || GetFileType(reply) != FILE_TYPE_PIPE ||
       !VirtualQuery(input, &info, sizeof(info)) ||
-      input->protocol != SaveProtocol || input->size < 18 ||
-      input->size > info.RegionSize - sizeof(*input) || input->vm_mib < 8 ||
-      input->vm_mib > 128 ||
-      (memcmp(input + 1, "CDGA", 4) && memcmp(input + 1, "CCEL", 4)))
+      (input->protocol != SaveProtocol &&
+       input->protocol != ReferenceProtocol) ||
+      info.RegionSize < preview_header(input) || input->size < 18 ||
+      input->size > info.RegionSize - preview_header(input) ||
+      input->vm_mib < 8 || input->vm_mib > 128 ||
+      (memcmp((const BYTE*)input + preview_header(input), "CDGA", 4) &&
+       memcmp((const BYTE*)input + preview_header(input), "CCEL", 4)))
     return 2;
   Request r = {.base = (BYTE*)instance, .input = input, .reply = reply};
   BOOL ok = try_native(run_codec, &r);

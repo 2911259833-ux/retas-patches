@@ -11,6 +11,9 @@
 !/.github/
 !/.github/pull_request_template.md
 
+!/stylos/file-browser-acceleration/
+!/stylos/file-browser-acceleration/*.c
+!/stylos/file-browser-acceleration/README.md
 !/stylos/shortcut-backup/
 !/stylos/modifier-manager/
 !/stylos/modifier-manager/*.[ch]

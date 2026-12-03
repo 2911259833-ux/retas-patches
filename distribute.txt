@@ -23,6 +23,7 @@ fast-navigation : on
 inbetween : on
 multi-cel : on
 cel-preload : on
+file-browser-acceleration : on
 cel-navigation : on
 canvas-light-table : on
 light-table-edit : on

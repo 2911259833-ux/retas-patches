@@ -6,7 +6,7 @@ Stylos 插件管理器支持 RETAS STUDIO Stylos 2.6.0（Windows x86），也能
 
 1. 在 GitHub 最新发行页的 **Assets** 中下载 插件管理器 ZIP 和需要的插件 ZIP。只解压管理器，插件保留 ZIP 格式。[下载最新发行版](https://github.com/kevin-zf1123/retas-patches/releases/latest)
 2. 首次安装前，先启动一次 Stylos，保存画稿并退出。运行解压后的 `StylosPluginManager.exe`，选择平时使用的 `Stylos.exe`。
-3. 点击 **从安装包安装…**，可一次选择多个插件 ZIP。点击 **应用更改**，完成后再启动 Stylos。
+3. 点击 **从安装包安装…**，可一次选择多个插件 ZIP。管理器 0.6.2 起也可直接拖入插件 ZIP 或分发合集。点击 **应用更改**，完成后再启动 Stylos。
 
 管理器 0.4.1 起可直接导入整个分发包或完整包，例如 `Stylos-Distribution-0.4.2.zip` 和 `Stylos-All-0.4.2.zip`。其中的功能插件统一加入待应用列表，随附的管理器、DevKit、许可证和使用手册会自动跳过。
 
@@ -72,36 +72,37 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 插件 | 源码 | 组件包 |
 |---|---|---|
 | 后台任务、资源配置与动检状态栏 | [background-tasks](stylos/background-tasks/) | `Stylos-BackgroundTasks-x86-1.2.0.zip` |
-| 胶片切张与后台保存 | [async-save](stylos/async-save/) | `Stylos-Async-Save-x86-0.3.1.zip` |
+| 胶片切张与后台保存 | [async-save](stylos/async-save/) | `Stylos-Async-Save-x86-0.3.2.zip` |
 | 配置备份管理器 | [config-backup](stylos/config-backup/) | `Stylos-ConfigBackup-x86-1.0.1.zip` |
 | 备份插件启用状态 | [environment-backup](stylos/environment-backup/) | `Stylos-EnvironmentBackup-x86-1.0.1.zip` |
-| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.3.0.zip` |
+| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.3.1.zip` |
 | 拖动缩放画布 | [drag-zoom](better-canvas/zoom/drag-zoom/) | `Stylos-Drag-Zoom-x86-1.1.0.zip` |
 | 拖拽调整笔刷大小 | [brush-resize](stylos/brush-resize/) | `Stylos-Brush-Resize-x86-1.1.0.zip` |
 | 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.1.1.zip` |
 | 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86-1.0.0.zip` |
 | 同时启动多个窗口 | [multiple-instances](stylos/multiple-instances/) | `Stylos-Multiple-Instances-x86-1.0.0.zip` |
+| F12 文件管理器打开与目录树展开加速 | [文件管理器加载加速](stylos/file-browser-acceleration/) | `Stylos-File-Browser-Acceleration-x86-1.0.1.zip` |
 | 快速导航 | [fast-navigation](better-canvas/fast-navigation/) | `Stylos-Fast-Navigation-x86-0.2.0.zip` |
 | 按屏幕轴水平或垂直翻转画布 | [canvas-flip](better-canvas/canvas-flip/) | `Stylos-Canvas-Flip-x86-0.1.0.zip` |
 | 旋转快捷键与预览器登记 | [rotation-shortcuts](better-canvas/rotation-shortcuts/) | `Stylos-Rotation-Shortcuts-x86-0.3.3.zip` |
-| 按住旋转画布与 Wacom 临时橡皮 | [hold-rotate-eraser](better-canvas/hold-rotate-eraser/) | `Stylos-Hold-Rotate-Eraser-x86-0.6.1.zip` |
+| 按住旋转画布与 Wacom 临时橡皮 | [hold-rotate-eraser](better-canvas/hold-rotate-eraser/) | `Stylos-Hold-Rotate-Eraser-x86-0.6.2.zip` |
 | 鼠标指针中心滚轮缩放 | [mousewheel-zoom](better-canvas/zoom/mousewheel-zoom/) | `Stylos-Mousewheel-Zoom-x86-0.2.0.zip` |
 | 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86-0.2.0.zip` |
-| 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.2.zip` |
+| 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.3.zip` |
 | 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
-| 多胶片画布与增量预载 | [多胶片画布](stylos/multi-cel/)、[后台加载胶片](stylos/cel-preload/) | `Stylos-Multi-Cel-x86-1.1.3.zip`、`Stylos-Cel-Preload-x86-1.0.0.zip` |
-| 独立按键翻页与普通胶片数字键 | [更好的透光台翻页](stylos/better-light-paging/) | `Stylos-Better-Light-Paging-x86-1.0.0.zip` |
+| 多胶片画布与增量预载 | [多胶片画布](stylos/multi-cel/)、[后台加载胶片](stylos/cel-preload/) | `Stylos-Multi-Cel-x86-1.1.5.zip`、`Stylos-Cel-Preload-x86-1.0.1.zip` |
+| 独立按键翻页与普通胶片数字键 | [更好的透光台翻页](stylos/better-light-paging/) | `Stylos-Better-Light-Paging-x86-1.0.2.zip` |
 | 胶片及曝光缓存 | [胶片缓存](stylos/cel-cache/)、[曝光缓存](stylos/exposure-cache/) | `Stylos-Cel-Cache-x86-1.1.2.zip`、`Stylos-Exposure-Cache-x86-1.1.0.zip` |
-| 透光台导航、同步与检视编辑 | [前后张](stylos/cel-navigation/)、[组同步](stylos/canvas-light-table/)、[翻页编辑](stylos/light-table-edit/) | `Stylos-Cel-Navigation-x86-1.0.1.zip`、`Stylos-Canvas-Light-Table-x86-1.1.1.zip`、`Stylos-Light-Table-Edit-x86-1.1.0.zip` |
+| 透光台导航、同步与检视编辑 | [前后张](stylos/cel-navigation/)、[组同步](stylos/canvas-light-table/)、[翻页编辑](stylos/light-table-edit/) | `Stylos-Cel-Navigation-x86-1.0.1.zip`、`Stylos-Canvas-Light-Table-x86-1.1.2.zip`、`Stylos-Light-Table-Edit-x86-1.1.2.zip` |
 | 摄影表动画检查 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.5.0.zip` |
-| 动检时间轴、轨道勾选和画布播放 | [更好的动检播放](stylos/motion-timeline/) | `Stylos-Motion-Timeline-x86-1.2.1.zip` |
+| 动检时间轴、轨道勾选和画布播放 | [更好的动检播放](stylos/motion-timeline/) | `Stylos-Motion-Timeline-x86-1.2.2.zip` |
 | 在后台按律表导出 MP4、AVI、MKV | [导出动检预览视频及 FFmpeg 许可](stylos/motion-export/) | `Stylos-Motion-Export-x86-1.1.1.zip`（含 FFmpeg 对应源码） |
 | 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86-0.2.0.zip` |
 | Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86-0.2.0.zip` |
 | 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |
 | Ridiculous Inbetweener（神经病中割） | [ridiculous-inbetweener](stylos/ridiculous-inbetweener/) | `Ridiculous-Inbetweener-x86-1.0.0.zip` |
 
-**环境设置 → 插件** 保留原有插件分类。启用相应组件后，可在相应子项调整画布显示、快速导航、中割对位和动检预渲染。
+使用管理器 0.6.3 时，在 Stylos 2.6.0 的 **环境设置 → 插件** 选项卡中滚动选择需要配置的组件。原版插件目录可在 **环境 → 原版插件** 中设置。
 
 ## 许可证 / License / ライセンス
 

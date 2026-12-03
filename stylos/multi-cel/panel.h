@@ -69,7 +69,27 @@ static int CELCALL load_palette_reference(BYTE* row) {
   }
   return ((int(CELCALL*)(void*))(image + 0x1fece0))(row);
 }
-static int scope, pressed_flip;
+// The file previewer and the stock palette share this registration loop.
+static int CELCALL prepare_registered_row(BYTE* row) {
+  Canvas* c = find_canvas(active_info(NULL));
+  BYTE* set = *(BYTE**)(row + 8);
+  WCHAR path[MAX_PATH];
+  if (c && !c->switching && !c->info.inspecting &&
+      set == current_set(c->info.window) && !*(BYTE**)(row + 0xc) &&
+      light_path(row, path)) {
+    DWORD cookie = add_row(c->info.id, path, CelLightTable);
+    CelRow* r = by_cookie(c->info.id, cookie);
+    if (r && !r->pending_reference) {
+      r->pending_reference = row;
+      r->pending_set = set;
+      c->light_refresh = TRUE;
+      changed(c);
+      return TRUE;
+    }
+  }
+  return ((int(CELCALL*)(void*))(image + 0x1fece0))(row);
+}
+static int scope, pressed_action;
 static struct {
   DWORD canvas, cookie;
   POINT down, point;
@@ -100,9 +120,6 @@ static int group_size(BYTE* group) {
 }
 static BYTE* group_item(BYTE* group, int i) {
   return (*(BYTE***)(group + 0x1c))[i];
-}
-static BOOL ordinary(CelRow* r) {
-  return r && !r->removed && !(r->source & CelLightTable);
 }
 static void cancel_drag(HWND w) {
   if (!drag.canvas) {
@@ -143,31 +160,79 @@ static void leave_model(Projection old) {
   *(int*)(film + 0x28c) = old.offset;
   *(int*)(control(film, GroupList) + 0x58) = old.index;
 }
-static void redraw_film(BOOL controls) {
-  if (controls) {
-    BYTE* orig = light_palette();
-    for (int id = 100; id <= 128; ++id) {
-      BYTE* to = control(film, id);
-      BYTE* from = control(orig, id);
-      if (!to || !from) {
-        continue;
-      }
-      DWORD flags = *(DWORD*)(to + 8);
-      BOOL canvas_action = id == 100 || id == 107 || id == 109 || id == 110 ||
-                           id == 111 || id == 113 || id == 115 || id == 116;
-      // In Stylos the second bit of the control flags disables the widget.
-      DWORD next =
-          (flags & ~2u) | (canvas_action ? 0 : (*(DWORD*)(from + 8) & 2u));
-      if (flags != next) {
-        *(DWORD*)(to + 8) = next;
-        ((void(CELCALL*)(void*))(*(void***)to)[0x4c / 4])(to);
-      }
+static BOOL toolbar_cursor(POINT pt) {
+  const int widgets[] = {GroupList,
+                         102,
+                         103,
+                         105,
+                         DisplayMenu,
+                         OpenImages,
+                         CloseSelected,
+                         CloseOthers,
+                         112,
+                         RegisterSelected,
+                         PrevCel,
+                         NextCel,
+                         117,
+                         119,
+                         121,
+                         122,
+                         FlipHorizontal,
+                         FlipVertical,
+                         ColorMode};
+  for (unsigned i = 0; i < ARRAYSIZE(widgets); ++i) {
+    BYTE* ctrl = control(film, widgets[i]);
+    if (ctrl && PtInRect((RECT*)(ctrl + 0x10), pt)) {
+      SetCursor(
+          LoadCursorW(NULL, (*(DWORD*)(ctrl + 8) & 2) ? IDC_ARROW : IDC_NO));
+      return TRUE;
     }
   }
+  return FALSE;
+}
+static void sync_controls(void) {
+  BYTE* orig = light_palette();
+  Canvas* canvas = displayed();
+  BYTE* set = canvas ? current_set(canvas->info.window) : NULL;
+  int count = group_size(set);
+  BOOL has_selection = FALSE;
+  for (int i = 0; i < count && !has_selection; ++i)
+    has_selection = *(int*)(group_item(set, i) + 0x54) != 0;
+  for (int id = 100; id <= 128; ++id) {
+    BYTE* to = control(film, id);
+    BYTE* from = control(orig, id);
+    if (!to || !from) {
+      continue;
+    }
+    DWORD flags = *(DWORD*)(to + 8);
+    BOOL canvas_action = id == 100 || id == 107 ||
+                         (!scope && (id == 109 || id == 110 || id == 111 ||
+                                     id == 113 || id == 115 || id == 116));
+    // Native command update (d8af0) sets bit 1 on an enabled control.
+    // The icon renderer and the hover hit test both consume this same bit.
+    BOOL enabled = canvas_action || (*(DWORD*)(from + 8) & 2u);
+    if (scope && set && !canvas->info.inspecting) {
+      if (id == OpenImages || id == RegisterSelected)
+        enabled = TRUE;
+      if (id == CloseSelected)
+        enabled = has_selection;
+      if (id == CloseOthers)
+        enabled = count != 0;
+    }
+    DWORD next = (flags & ~2u) | (enabled ? 2u : 0);
+    if (flags != next) {
+      *(DWORD*)(to + 8) = next;
+      ((void(CELCALL*)(void*))(*(void***)to)[0x4c / 4])(to);
+    }
+  }
+}
+static void redraw_film(BOOL controls) {
   Projection saved = show_model();
   ((void(CELCALL*)(void*))(image + 0xddec0))(film);
   ((void(CELCALL*)(void*))(image + 0xe0e90))(film);
   leave_model(saved);
+  if (controls)
+    sync_controls();
   InvalidateRect(panel, NULL, FALSE);
 }
 static BOOL native_list_rect(RECT* out) {
@@ -358,11 +423,35 @@ static BOOL register_row(Canvas* c, BYTE* set, CelRow* r) {
     r->pending_reference = row;
   }
   *(int*)(row + 0x54) = r->selected;
+  r->source |= CelLightTable;
   RetasTrackLightRow track = panel_host->service(RETAS_TRACK_LIGHT_ROW);
   if (track) {
     track(c->info.id, row, r->path);
   }
   return TRUE;
+}
+static DWORD WINAPI preload_reference(DWORD id, const WCHAR* path) {
+  Canvas* c = find_canvas(id);
+  if (!c || c->switching || c->info.inspecting)
+    return 0;
+  BYTE* set = current_set(c->info.window);
+  if (!set)
+    return 0;
+  if (reference_index(set, path) >= 0)
+    return add_row(id, path, CelLightTable);
+  CelRow* prior = find_row(c, path);
+  DWORD cookie = add_row(id, path, prior ? prior->source : CelPreload);
+  CelRow* r = by_cookie(id, cookie);
+  if (!r || !register_row(c, set, r)) {
+    if (!prior && r)
+      unlink_source(id, path, CelPreload);
+    return 0;
+  }
+  if (!prior)
+    r->source &= ~CelPreload;
+  c->light_refresh = TRUE;
+  changed(c);
+  return cookie;
 }
 static void register_rows(Canvas* c, CelRow* origin) {
   if (!c || c->info.inspecting) {
@@ -382,6 +471,60 @@ static void register_rows(Canvas* c, CelRow* origin) {
 }
 // Native document creation and display changes belong on the owning thread.
 // Give queued input priority and materialize at most one new row per tick.
+static void cache_reference_thumbnail(CelRow* r, BYTE* row) {
+  if (r->pixels || r->thumbnail || !*(void**)(row + 0x10))
+    return;
+  PaintJob job = {.small = TRUE, .surface = *(void**)(row + 0x10)};
+  if (try_native(render_pixels, &job) && job.ok) {
+    r->thumbnail = job.pixels;
+    r->thumb_w = job.w;
+    r->thumb_h = job.h;
+  } else {
+    free(job.pixels);
+  }
+}
+// The native initializer still owns the document, layer visibility and
+// transforms. Substitute only the finished image for this particular row.
+static BYTE* initializing_row;
+static CelRow* prepared_source;
+static DWORD palette_thread;
+typedef int(CELCALL* OpenCel)(BYTE*, NativePath*);
+static OpenCel native_open;
+static int CELCALL open_reference_document(BYTE* blank, NativePath* path) {
+  if (GetCurrentThreadId() == palette_thread && prepared_source &&
+      initializing_row && *(BYTE**)(initializing_row + 0xc) == blank) {
+    BYTE* prepared = prepared_source->prepared;
+    *(BYTE**)(initializing_row + 0xc) = prepared;
+    prepared_source->prepared = NULL;
+    prepared_source->painted_doc = NULL;
+    prepared_source = NULL;
+    dispose(blank);
+    return TRUE;
+  }
+  return native_open(blank, path);
+}
+static BOOL can_transfer_document(CelRow* r) {
+  BYTE* doc = r->prepared;
+  if (!doc || live_doc(r->path) == doc ||
+      *(BYTE***)doc != (BYTE**)(image + 0x5d85f4) ||
+      ((QueryObject)(*(void***)doc)[14])(doc))
+    return FALSE;
+  BYTE* undo = *(BYTE**)(doc + 0x2a4);
+  FILETIME stamp;
+  return (!undo || !*(int*)(undo + 0x24)) && reference_stamp(r, &stamp) &&
+         !CompareFileTime(&stamp, &r->stamp);
+}
+static void* rendered_surface;
+static void* CELCALL render_native_row(BYTE* doc, PreviewRequest* request) {
+  if (initializing_row && *(BYTE**)(initializing_row + 0xc) == doc &&
+      rendered_surface) {
+    void* surface = rendered_surface;
+    rendered_surface = NULL;
+    return surface;
+  }
+  return ((void*(CELCALL*)(void*, PreviewRequest*))(image + 0x40a10))(doc,
+                                                                      request);
+}
 static void finish_reference_drop(Canvas* c) {
   if (!c || c->switching || c->info.inspecting || GetCapture() ||
       GetTickCount() - c->last_input < 100 ||
@@ -395,17 +538,41 @@ static void finish_reference_drop(Canvas* c) {
       continue;
     }
     int index = r->pending_set == set ? reference_index(set, r->path) : -1;
-    r->pending_reference = r->pending_set = NULL;
     if (index < 0 || group_item(set, index) != row) {
+      r->pending_reference = r->pending_set = NULL;
+      release_render(r);
       continue;
     }
     BOOL ready = *(BYTE**)(row + 0xc) != NULL;
+    void* surface = NULL;
+    if (!ready && renderer && cel_file(r->path)) {
+      BYTE* doc = live_doc(r->path);
+      BOOL clean = !doc || !((QueryObject)(*(void***)doc)[14])(doc);
+      DWORD mask = *(DWORD*)(row + 0xa8);
+      if (r->reference_job && (!clean || mask != r->render_layer_mask))
+        release_render(r);
+      if (clean && !r->reference_job) {
+        r->render_layer_mask = mask;
+        r->reference_job = renderer->begin(r->path, mask);
+      }
+      if (r->reference_job && !renderer->poll(r->reference_job, &surface))
+        return;
+    }
+    release_render(r);
+    r->pending_reference = r->pending_set = NULL;
     if (!ready) {
       // Older light-table extensions may already have supplied a surface.
       // The native initializer overwrites that slot with its own rendering.
       void* prior_surface = *(void**)(row + 0x10);
       *(void**)(row + 0x10) = NULL;
+      initializing_row = row;
+      prepared_source = native_open && can_transfer_document(r) ? r : NULL;
+      rendered_surface = surface;
       ready = ((int(CELCALL*)(void*))(image + 0x1fece0))(row);
+      prepared_source = NULL;
+      initializing_row = NULL;
+      dispose(rendered_surface);
+      rendered_surface = NULL;
       dispose(prior_surface);
     }
     if (!ready) {
@@ -413,10 +580,16 @@ static void finish_reference_drop(Canvas* c) {
       // A failed file open must keep the original canvas row alive.
       changed(c);
     } else if (reference_stamp(r, &r->reference_stamp)) {
+      cache_reference_thumbnail(r, row);
       r->fresh_reference = row;
       r->reference_revision = r->paint_revision;
     }
     c->light_refresh = TRUE;
+    // The compositor rebuild covers the entire group. Complete the batch
+    // before rebuilding it; native file loads still yield between rows.
+    for (CelRow* next = r->next; next; next = next->next)
+      if (next->pending_reference)
+        return;
     break;
   }
   if (c->retired) {
@@ -456,6 +629,7 @@ static void return_references(Canvas* c, CelRow* origin, int slot,
     BOOL current_image =
         reference_state(c->info.id, r->path, ref, &r->reference_stamp) ==
         ReferenceCurrent;
+    release_render(r);
     r->fresh_reference = NULL;
     r->source = (r->source | CelManual) & ~CelLightTable;
     r->pending_reference = r->pending_set = NULL;
@@ -548,6 +722,15 @@ static void light_selection(Canvas* c) {
 static void remove_references(Canvas* c, BOOL all) {
   notify_control(light_palette(), all ? 111 : 110, 0, NULL);
   changed(c);
+}
+static void remove_selection(Canvas* c) {
+  if (!c || c->switching || c->info.inspecting)
+    return;
+  if (scope) {
+    remove_references(c, FALSE);
+  } else {
+    close_rows(c, 1);
+  }
 }
 static void panel_action(Canvas* c, int cmd) {
   if (!c || c->switching || c->info.inspecting) {
@@ -646,7 +829,7 @@ static void CELCALL film_event(BYTE* p, BYTE* ctrl, int event, void* arg) {
     RECT row, list;
     if (item_rect(divider, &row) && native_list_rect(&list)) {
       *(int*)(film + 0x130) = scope ? max(0, *(int*)(film + 0x130) + row.top - list.top) : 0;
-      redraw_film(FALSE);
+      redraw_film(TRUE);
     }
     return;
   }
@@ -654,6 +837,21 @@ static void CELCALL film_event(BYTE* p, BYTE* ctrl, int event, void* arg) {
     film_menu_open = TRUE;
     ((PaletteEvent)(image + 0xce50))(film, ctrl, event, arg);
     film_menu_open = FALSE;
+    return;
+  }
+  if (scope && id >= OpenImages && id <= 119 && !event && !c->info.inspecting) {
+    // The optional cel-navigation plugin redirects the stock palette event
+    // calls to ordinary rows. Use the native handlers for this group.
+    if (id == PrevCel || id == NextCel) {
+      BYTE* native_control = control(original, id);
+      if (native_control)
+        ((void(CELCALL*)(BYTE*, BYTE*, int))(
+            image + (id == PrevCel ? 0xdc0f0 : 0xdc250)))(original,
+                                                          native_control, 0);
+    } else {
+      notify_control(original, id, event, arg);
+    }
+    changed(c);
     return;
   }
   if (id == OpenImages || id == CloseSelected || id == CloseOthers ||
@@ -704,7 +902,20 @@ static BOOL model_row(int pos, DWORD cookie, CelRow* r, BOOL visible,
       film_items = buffer;
       film_capacity = next;
     }
-    if (!append_native(group, r->path)) {
+    // Only ordinary rows can transfer their sequence metadata on a later drop.
+    // References already own that sequence in the native light-table group.
+    NativePath empty;
+    BYTE* new_row;
+    if (native_index < 0 && cookie) {
+      new_row = append_native(group, r->path);
+    } else {
+      path_init(&empty);
+      new_row =
+          ((BYTE * (CELCALL*)(void*, NativePath*, int))(image + 0x202210))(
+              group, &empty, -1);
+      path_destroy(&empty);
+    }
+    if (!new_row) {
       return FALSE;
     }
   }
@@ -729,11 +940,27 @@ static void refresh_panel(void) {
   BYTE* native = current_set(c->info.window);
   BOOL light_changed = FALSE;
   int count = 0;
-  DWORD signature = 2166136261u;
+  DWORD signature = 2166136261u ^ (DWORD)(uintptr_t)native;
   int nref = group_size(native);
   for (int i = 0; i < nref; ++i) {
-    signature =
-        (signature ^ (DWORD)(uintptr_t)group_item(native, i)) * 16777619u;
+    BYTE* row = group_item(native, i);
+    signature = (signature ^ (DWORD)(uintptr_t)row) * 16777619u;
+    signature = (signature ^ *(DWORD*)(row + 0x20)) * 16777619u;
+  }
+  if ((model_owner != shown || group_signature != signature) &&
+      !panel_host->service(RETAS_TRACK_LIGHT_ROW)) {
+    // With no editing extension loaded, still project native registrations
+    // and removals into the film palette.
+    for (int i = 0; i < nref; ++i) {
+      WCHAR path[MAX_PATH];
+      if (light_path(group_item(native, i), path))
+        add_row(shown, path, CelLightTable);
+    }
+    for (CelRow *r = c->rows, *next; r; r = next) {
+      next = r->next;
+      if ((r->source & CelLightTable) && reference_index(native, r->path) < 0)
+        unlink_source(shown, r->path, CelLightTable);
+    }
   }
   if (painted_revision != c->revision || model_owner != shown ||
       group_signature != signature) {
@@ -764,6 +991,9 @@ static void refresh_panel(void) {
     while (group_size(film_group) > count) {
       erase_native(film_group, group_size(film_group) - 1);
     }
+    BYTE* stock = light_palette();
+    if (stock && !IsWindowVisible(*(HWND*)(stock + 4)))
+      ((void(CELCALL*)(BYTE*))(image + 0xd8af0))(stock);
     painted_revision = c->revision;
     model_owner = shown;
     redraw_film(TRUE);
@@ -776,6 +1006,12 @@ static void refresh_panel(void) {
     int k = film_items[i].reference_index;
     if (k >= 0 && k < nref) {
       BYTE* ref = group_item(native, k);
+      CelRow* mirror = visible_row(c, i);
+      BOOL selected = *(int*)(ref + 0x54) != 0;
+      if (mirror && mirror->selected != selected) {
+        mirror->selected = selected;
+        light_changed = TRUE;
+      }
       for (int off = 0x50; off <= 0x58; off += 8) {
         if (*(int*)(row + off) != *(int*)(ref + off)) {
           *(int*)(row + off) = *(int*)(ref + off);
@@ -788,6 +1024,7 @@ static void refresh_panel(void) {
     redraw_film(FALSE);
   }
   if (orig) {
+    sync_controls();
     const int buttons[] = {102, 103, FlipHorizontal, FlipVertical};
     for (unsigned i = 0; i < sizeof(buttons) / sizeof(buttons[0]); ++i) {
       BYTE *to = control(film, buttons[i]), *from = control(orig, buttons[i]);
@@ -1154,7 +1391,7 @@ static LRESULT CALLBACK film_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     }
   }
   if (m == WM_CAPTURECHANGED || m == WM_CANCELMODE) {
-    pressed_flip = 0;
+    pressed_action = 0;
   }
   if (m == WM_CLOSE) {
     cancel_drag(w);
@@ -1188,7 +1425,14 @@ static LRESULT CALLBACK film_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     dispose(clone);
     return result;
   }
+  if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && !drag.canvas) {
+    POINT pt;
+    if (GetCursorPos(&pt) && ScreenToClient(w, &pt) && toolbar_cursor(pt))
+      return TRUE;
+  }
   if (m == WM_PAINT || m == WM_PRINTCLIENT) {
+    if (c)
+      sync_controls();
     Projection saved = show_model();
     LRESULT value = DefSubclassProc(w, m, wp, lp);
     leave_model(saved);
@@ -1213,32 +1457,50 @@ static LRESULT CALLBACK film_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     }
   }
   POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  if (m == WM_MOUSEMOVE && !GetCapture() && !drag.canvas &&
+      toolbar_cursor(pt)) {
+    LRESULT value = DefSubclassProc(w, m, wp, lp);
+    toolbar_cursor(pt);
+    return value;
+  }
   if (m == WM_LBUTTONDOWN) native_drag.canvas = 0;
   if (m == WM_LBUTTONUP && native_drag.canvas) {
     finish_native_drag(w, pt);
   }
-  // These stock buttons act on the selected rows in the original palette.
-  // Its selection can change even while the film window shows ordinary cels.
+  // The clone's native mouse dispatcher consults its private collection,
+  // even when the corresponding button is enabled in the original palette.
+  // Resolve this row against the same controls used for command dispatch.
   if ((m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK || m == WM_LBUTTONUP) &&
       !drag.canvas && !c->info.inspecting) {
+    const int actions[] = {OpenImages,       CloseSelected, CloseOthers,
+                           RegisterSelected, 112,           PrevCel,
+                           NextCel,          117,           119,
+                           FlipHorizontal,   FlipVertical};
     int hit = 0;
-    for (int id = FlipHorizontal; id <= FlipVertical; ++id) {
-      BYTE* button = control(film, id);
+    for (unsigned i = 0; i < ARRAYSIZE(actions); ++i) {
+      BYTE* button = control(film, actions[i]);
       if (button && PtInRect((RECT*)(button + 0x10), pt)) {
-        hit = id;
+        hit = actions[i];
         break;
       }
     }
     if (hit && m != WM_LBUTTONUP) {
-      pressed_flip = hit;
-      SetCapture(w);
+      sync_controls();
+      if (hit == FlipHorizontal || hit == FlipVertical ||
+          (*(DWORD*)(control(film, hit) + 8) & 2)) {
+        pressed_action = hit;
+        SetCapture(w);
+      }
       return 0;
     }
-    if (pressed_flip && m == WM_LBUTTONUP) {
-      int pressed = pressed_flip;
-      pressed_flip = 0;
+    if (m == WM_LBUTTONUP && pressed_action) {
+      int pressed = pressed_action;
+      pressed_action = 0;
       ReleaseCapture();
-      if (pressed == hit) {
+      if (pressed != hit)
+        return 0;
+      BYTE* button = control(film, hit);
+      if (hit == FlipHorizontal || hit == FlipVertical) {
         BYTE* set = current_set(c->info.window);
         int bit = hit == FlipHorizontal ? 1 : 2;
         BOOL selected = FALSE, all_flipped = TRUE;
@@ -1249,12 +1511,11 @@ static LRESULT CALLBACK film_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
             all_flipped &= !!(*(int*)(row + 0xa4) & bit);
           }
         }
-        if (selected) {
-          BYTE* button = control(film, hit);
-          *(int*)(button + 0x84) = !all_flipped;
-          film_event(film, button, 0, NULL);
-        }
+        if (!selected)
+          return 0;
+        *(int*)(button + 0x84) = !all_flipped;
       }
+      film_event(film, button, 0, NULL);
       return 0;
     }
   }

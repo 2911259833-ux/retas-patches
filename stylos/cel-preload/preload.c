@@ -8,6 +8,7 @@
 #include "../../retas-devkit/cel_canvas.h"
 #include "../../retas-devkit/motion_preview.h"
 #include "../../retas-devkit/plugin.h"
+#include "../canvas-light-table/light_table.h"
 #include "../multi-cel/preferences.h"
 
 typedef struct {
@@ -21,6 +22,8 @@ typedef struct Batch {
   struct Batch* next;
   DWORD canvas, ticket, total;
   Item* items;
+  BYTE *set, *origin;
+  WCHAR origin_path[MAX_PATH];
 } Batch;
 typedef struct Watch {
   struct Watch* next;
@@ -39,7 +42,7 @@ static Batch* batches;
 enum { Deliver = WM_APP + 41, Complete, MemoryWarning };
 typedef struct {
   Batch* batch;
-  DWORD cookie;
+  Item* item;
   BYTE* file;
   DWORD size;
   RetasCelThumbnail* thumbnail;
@@ -74,10 +77,36 @@ static BOOL threshold(unsigned count, ULONGLONG bytes) {
       return FALSE;
   }
 }
+static RetasPreloadReference preload_reference;
+static BOOL same_reference(Batch* batch) {
+  RetasCanvasInfo info;
+  if (!api->info(batch->canvas, &info) || api->active(NULL) != info.id)
+    return FALSE;
+  BYTE* set = current_set(info.window);
+  if (!set || set != batch->set)
+    return FALSE;
+  BYTE** rows = *(BYTE***)(set + 0x1c);
+  for (int i = 0; i < *(int*)(set + 0x34); ++i) {
+    WCHAR path[MAX_PATH];
+    if (rows[i] == batch->origin && light_path(rows[i], path) &&
+        !_wcsicmp(path, batch->origin_path))
+      return TRUE;
+  }
+  return FALSE;
+}
 static LRESULT CALLBACK deliver(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == Deliver) {
     Delivery* d = (void*)lp;
-    return api->accept(d->batch->canvas, d->cookie, d->file, d->size,
+    if (d->batch->origin && !d->item->cookie) {
+      if (!same_reference(d->batch)) {
+        tasks->cancel(d->batch->ticket);
+        return CelRejected;
+      }
+      if (GetCapture() || HIWORD(GetQueueStatus(QS_INPUT)))
+        return CelBusy;
+      d->item->cookie = preload_reference(d->batch->canvas, d->item->path);
+    }
+    return api->accept(d->batch->canvas, d->item->cookie, d->file, d->size,
                        d->thumbnail);
   }
   if (m == Complete) {
@@ -155,7 +184,7 @@ static DWORD WINAPI load_batch(void* arg) {
             thumb = NULL;
           }
         }
-        Delivery d = {b, b->items[i].cookie, data, n, thumb};
+        Delivery d = {b, &b->items[i], data, n, thumb};
         RetasCelAdmission state;
         do {
           state =
@@ -196,16 +225,22 @@ static DWORD WINAPI load_batch(void* arg) {
   PostMessageW(mailbox, Complete, 0, (LPARAM)b);
   return 0;
 }
-static void schedule(RetasCanvasInfo* info) {
-  int n = api->sequence(info->id, -1, NULL), center = -1;
+static const RetasHost* runtime;
+static int sequence(RetasCanvasInfo* info, BYTE* reference, int index,
+                    WCHAR* path) {
+  return reference ? sequence_entry(*(BYTE**)(reference + 0x1c), index, path)
+                   : api->sequence(info->id, index, path);
+}
+static void schedule(RetasCanvasInfo* info, BYTE* reference, DWORD mode) {
+  int n = sequence(info, reference, -1, NULL), center = -1;
   WCHAR path[MAX_PATH];
   int cursor = info->sequence_index;
-  if (cursor >= 0 && cursor < n && api->sequence(info->id, cursor, path) &&
+  if (cursor >= 0 && cursor < n && sequence(info, reference, cursor, path) &&
       !_wcsicmp(path, info->active)) {
     center = cursor;
   } else {
     for (int i = 0; i < n; ++i) {
-      if (api->sequence(info->id, i, path) && !_wcsicmp(path, info->active)) {
+      if (sequence(info, reference, i, path) && !_wcsicmp(path, info->active)) {
         center = i;
         break;
       }
@@ -230,9 +265,21 @@ static void schedule(RetasCanvasInfo* info) {
     PostMessageW(mailbox, MemoryWarning, info->id, 0);
     return;
   }
+  if (mode == LightNeighbors) {
+    b->set = current_set(info->window);
+    b->origin = reference;
+    wcscpy(b->origin_path, info->active);
+  }
   DWORD following = 0;
-  for (int i = last; i >= first; --i) {
-    if (!api->sequence(info->id, i, path)) {
+  for (int offset = 0; offset <= last - first; ++offset) {
+    int i = mode == LightNeighbors ? first + offset : last - offset;
+    if (reference && i == center)
+      continue;
+    if (!sequence(info, reference, i, path)) {
+      continue;
+    }
+    if (mode == LightNeighbors) {
+      wcscpy(b->items[b->total++].path, path);
       continue;
     }
     DWORD cookie = api->preload_before(info->id, path, following);
@@ -262,6 +309,15 @@ static void schedule(RetasCanvasInfo* info) {
   }
   free(b->items);
   free(b);
+}
+static void WINAPI load_neighbors(DWORD id, BYTE* row, DWORD mode) {
+  RetasCanvasInfo info;
+  if (!row || (mode != FilmNeighbors && mode != LightNeighbors) ||
+      (mode == LightNeighbors && !preload_reference) || !api->info(id, &info) ||
+      !light_path(row, info.active))
+    return;
+  info.sequence_index = *(int*)(row + 0x20);
+  schedule(&info, row, mode);
 }
 static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
   RetasCanvasInfo info;
@@ -311,7 +367,18 @@ static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
     }
   }
   wcscpy(state->center, info.active);
-  schedule(&info);
+  // Native light-table additions get their own sequence and destination.
+  // Avoid scheduling the same active reference through the ordinary path.
+  if (runtime->service(RETAS_CANVAS_LIGHT_TABLE)) {
+    BYTE* set = current_set(info.window);
+    for (int i = 0; set && i < *(int*)(set + 0x34); ++i) {
+      WCHAR path[MAX_PATH];
+      if (light_path((*(BYTE***)(set + 0x1c))[i], path) &&
+          !_wcsicmp(path, info.active))
+        return;
+    }
+  }
+  schedule(&info, NULL, FilmNeighbors);
 }
 static void WINAPI link_cache(const RetasHost* h) {
   cache = h->service(RETAS_CEL_PREVIEW_SOURCE);
@@ -368,6 +435,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   if (!h || !p || h->abi != RETAS_PLUGIN_ABI || p->size < sizeof(*p)) {
     return FALSE;
   }
+  if (!native_init())
+    return FALSE;
+  runtime = h;
+  preload_reference = h->service(RETAS_PRELOAD_REFERENCE);
   api = h->service(RETAS_CEL_CANVAS);
   tasks = h->service(RETAS_BACKGROUND_TASKS);
   RetasRegisterBackgroundProvider reg = h->service(RETAS_BACKGROUND_PROVIDER);
@@ -394,6 +465,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   if (when) {
     when(L"cel-cache", link_cache);
   }
+  h->provide(RETAS_LOAD_REFERENCE_NEIGHBORS, (void*)load_neighbors);
   p->create_page = settings;
   p->accept_page = accept_page;
   return TRUE;

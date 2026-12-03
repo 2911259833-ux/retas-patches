@@ -225,8 +225,9 @@ static void render_pixels(void* arg) {
   // Render the transparent drawing surface just as a native light-table row
   // does.
   PreviewRequest req = {.flags = 1, .sx = 1, .sy = 1};
-  job->surface = ((void*(CELCALL*)(void*, PreviewRequest*))(image + 0x40a10))(
-      job->doc, &req);
+  if (!job->surface)
+    job->surface = ((void*(CELCALL*)(void*, PreviewRequest*))(image + 0x40a10))(
+        job->doc, &req);
   if (!job->surface) {
     return;
   }
@@ -310,7 +311,7 @@ static void refresh_displays(void) {
       continue;
     }
     for (CelRow* r = c->rows; r; r = r->next) {
-      if (r->removed) {
+      if (r->removed || r->pending_reference) {
         continue;
       }
       BYTE* doc = live_doc(r->path);
@@ -329,6 +330,14 @@ static void refresh_displays(void) {
       }
       WIN32_FILE_ATTRIBUTE_DATA attr;
       BOOL exists = GetFileAttributesExW(r->path, GetFileExInfoStandard, &attr);
+      // A clean reference already has native pixels and a film thumbnail.
+      // Reopen its editable document on selection or an external file change.
+      if ((r->source & CelLightTable) && r->fresh_reference &&
+          (!doc || !((QueryObject)(*(void***)doc)[14])(doc)) &&
+          (r->pixels || r->thumbnail) && exists &&
+          !CompareFileTime(&r->reference_stamp, &attr.ftLastWriteTime) &&
+          r->reference_revision == r->paint_revision)
+        continue;
       if (exists && CompareFileTime(&r->stamp, &attr.ftLastWriteTime)) {
         release_row(r);
         r->stamp = attr.ftLastWriteTime;

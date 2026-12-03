@@ -24,7 +24,7 @@ internal sealed class State {
 }
 internal sealed class Change {public string key,prior,next;}
 internal sealed partial class Engine {
-    internal const string Version="0.6.1";
+    internal const string Version="0.6.3";
     const string BridgeName="StylosCanvasFilter.dll", ExeName="Stylos.exe";
     internal const string Legacy258="73906da16050ced70d7bbc38ce7dcbc7b92cd193888c57ddff34b6162b517b5e";
     const string StateName=".stylos-plugins/installed-v2.json";
@@ -79,19 +79,39 @@ internal sealed partial class Engine {
     static extern bool QueryFullProcessImageName(IntPtr handle,uint flags,StringBuilder path,ref int length);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
+    static string ProcessPath(Process p){
+        IntPtr handle=OpenProcess(0x1000,false,p.Id);
+        if(handle==IntPtr.Zero)return null;
+        try{
+            int length=32768;var path=new StringBuilder(length);
+            return QueryFullProcessImageName(handle,0,path,ref length)?path.ToString():null;
+        }finally{CloseHandle(handle);}
+    }
+    internal int VisitStylos(Action<Process> visit=null){
+        string exe=Path.Combine(Dir,ExeName);
+        int matches=0;
+        foreach(var p in Process.GetProcessesByName("Stylos"))using(p){
+            if(!String.Equals(ProcessPath(p),exe,StringComparison.OrdinalIgnoreCase))continue;
+            matches++;
+            if(visit!=null){
+                try{visit(p);}
+                catch(InvalidOperationException){if(!p.HasExited)throw;}
+            }
+        }
+        return matches;
+    }
+    internal void StartStylos(){
+        if(VisitStylos()!=0)return;
+        using(Process.Start(new ProcessStartInfo(Path.Combine(Dir,ExeName)){WorkingDirectory=Dir,UseShellExecute=false})){}
+    }
     public bool Running(bool sharedProfile=false){
         foreach(var p in Process.GetProcesses())using(p){
             try{
                 if(!p.ProcessName.StartsWith("Stylos",StringComparison.OrdinalIgnoreCase) ||
                    p.ProcessName.Equals("StylosPluginManager",StringComparison.OrdinalIgnoreCase))continue;
                 // A 32-bit manager must also recognize a 64-bit renderer.
-                IntPtr handle=OpenProcess(0x1000,false,p.Id);
-                if(handle==IntPtr.Zero)continue;
-                try{
-                    int length=32768;var path=new StringBuilder(length);
-                    if(QueryFullProcessImageName(handle,0,path,ref length) && (sharedProfile ||
-                       String.Equals(Path.GetDirectoryName(path.ToString()),Dir,StringComparison.OrdinalIgnoreCase)))return true;
-                }finally{CloseHandle(handle);}
+                string path=ProcessPath(p);
+                if(path!=null && (sharedProfile || String.Equals(Path.GetDirectoryName(path),Dir,StringComparison.OrdinalIgnoreCase)))return true;
             }
             catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
         }

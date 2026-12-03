@@ -1,0 +1,10 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-File-Browser-Acceleration-x86.zip",
+  "sources": [
+    "stylos/file-browser-acceleration/browser.c"
+  ],
+  "libraries": [
+    "uuid"
+  ]
+}

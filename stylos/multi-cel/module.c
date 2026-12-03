@@ -569,7 +569,8 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   }
   const CelCall unit[] = {{0x678bb, 0x62200, unscaled_tile},
                           {0x68324, 0x62200, unscaled_tile},
-                          {0xdea8e, 0x1fece0, load_palette_reference}};
+                          {0xdea8e, 0x1fece0, load_palette_reference},
+                          {0xdd58f, 0x1fece0, prepare_registered_row}};
   if (!register_calls(image, unit, ARRAYSIZE(unit))) {
     exchange(dispatch, preview_command, dispatch_preview);
     exchange(track, track_menu, original_track);
@@ -598,6 +599,15 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
     exchange(track, track_menu, original_track);
     return FALSE;
   }
+  palette_thread = GetCurrentThreadId();
+  void** open_slot = (void**)(image + 0x5d85f4 + 0x4c);
+  native_open = (OpenCel)(image + 0x47c50);
+  if (!exchange(open_slot, native_open, open_reference_document))
+    native_open = NULL;
+  const CelCall render_call = {0x1fee48, 0x40a10, render_native_row};
+  if (host->service(RETAS_REFERENCE_RENDER) &&
+      register_calls(image, &render_call, 1))
+    renderer = host->service(RETAS_REFERENCE_RENDER);
   shortcuts = host->service(RETAS_SHORTCUT_SERVICE_V2);
   window_chord = pref_get(L"WindowChord", VK_F6);
   const RetasToolShortcut key = {FilmWindowCommand, L"显示／隐藏胶片图层窗口",
@@ -611,6 +621,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   hide_registered = pref_get(L"HideRegistered", 0) != 0;
   host->provide(RETAS_CEL_REFERENCE_STATE, (void*)reference_state);
   host->provide(RETAS_CEL_SELECT_ORDINAL, (void*)select_ordinal);
+  host->provide(RETAS_PRELOAD_REFERENCE, (void*)preload_reference);
   host->provide(RETAS_CEL_SURFACE, (void*)render_with_dpi);
   plugin->create_page = settings;
   plugin->accept_page = accept_settings;

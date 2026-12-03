@@ -4,6 +4,7 @@
 
 #include "../../better-canvas/CanvasView.h"
 #include "../../retas-devkit/cel_canvas.h"
+#include "../../retas-devkit/reference_render.h"
 #include "native.h"
 
 typedef struct CelRow {
@@ -15,6 +16,8 @@ typedef struct CelRow {
   DWORD live_version;
   BYTE* prepared;
   BYTE *pending_reference, *pending_set, *fresh_reference;
+  void* reference_job;
+  DWORD render_layer_mask;
   FILETIME reference_stamp;
   DWORD reference_revision;
   DWORD* pixels;
@@ -46,6 +49,13 @@ typedef struct Canvas {
   BOOL light_refresh, last_clean;
   WCHAR pending[MAX_PATH];
 } Canvas;
+static const RetasReferenceRender* renderer;
+static void release_render(CelRow* r) {
+  if (r->reference_job) {
+    renderer->release(r->reference_job);
+    r->reference_job = NULL;
+  }
+}
 static Canvas* canvases;
 static DWORD next_id, next_cookie;
 static BOOL autosave = TRUE, overlay, hide_registered;
@@ -96,7 +106,7 @@ static DWORD WINAPI add_row(DWORD id, const WCHAR* path, unsigned source) {
     CelRow* r = *tail;
     if (!_wcsicmp(r->path, absolute)) {
       if (r->removed) {
-        if (source != CelManual) {
+        if (source != CelManual && source != CelLightTable) {
           return 0;
         }
         *tail = r->next;
@@ -214,6 +224,9 @@ static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
   }
   return ok;
 }
+static BOOL ordinary(const CelRow* r) {
+  return r && !r->removed && !(r->source & CelLightTable);
+}
 static BOOL WINAPI step_row(DWORD id, int direction) {
   Canvas* c = find_canvas(id);
   if (!c || !direction || !c->primary) {
@@ -228,8 +241,8 @@ static BOOL WINAPI step_row(DWORD id, int direction) {
     if (r == c->primary) {
       passed = TRUE;
     }
-    if (r->removed || (r->source & CelLightTable) ||
-        (c->info.fixed && !(r->source & CelManual))) {
+    // Navigate the ordinary rows shown in the palette, in display order.
+    if (!ordinary(r)) {
       continue;
     }
     if (!first) {
@@ -262,6 +275,7 @@ static BOOL WINAPI step_row(DWORD id, int direction) {
   return TRUE;
 }
 static void discard(Canvas* c, CelRow* r) {
+  release_render(r);
   release_row(r);
   free(r->thumbnail);
   r->thumbnail = NULL;
@@ -283,7 +297,9 @@ static void WINAPI unlink_source(DWORD id, const WCHAR* path, unsigned source) {
     return;
   }
   r->source &= ~source;
-  if (!r->source && r != c->primary) {
+  if (!r->source && r == c->primary)
+    r->source = CelManual;
+  if (!r->source) {
     CelRow** link = &c->rows;
     while (*link != r) {
       link = &(*link)->next;

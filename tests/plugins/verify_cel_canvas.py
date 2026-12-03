@@ -23,17 +23,22 @@ parser = argparse.ArgumentParser(description=__doc__)
 for name in ("manager", "base", "studio", "cut", "packages"):
     parser.add_argument("--" + name, type=Path, required=True)
 parser.add_argument("--zig", default="zig")
+parser.add_argument("--browser-drawing", type=Path,
+                    help="Time F12, selecting the cut, expanding its category and opening the drawing track")
 parser.add_argument("--async-save", action="store_true")
 parser.add_argument("--whole",action="store_true",help="Check whole-track loading with the optional cel cache absent")
 parser.add_argument("--overlay",action="store_true",help="Capture the native canvas before and after toggling an eye")
 parser.add_argument("--modifiers",action="store_true",help="Exercise Alt inspection with modifier-manager enabled")
 parser.add_argument("--paging",action="store_true")
+parser.add_argument("--neighbors", choices=["skip", "film", "light"], help="Check native reference membership and Delete")
 parser.add_argument("--inbetween", action="store_true", help="Include the native extended light-table row layout")
 parser.add_argument("--drop-owner", type=Path, help="Copy this DGA and its track for the consecutive-drops regression (12 cels, open the penultimate cel)")
 args = parser.parse_args()
 
 components = ["multiple-instances", "background-tasks", "multi-cel", "cel-preload",
               "cel-navigation", "canvas-light-table", "light-table-edit", "cel-cache"]
+if args.browser_drawing:
+    components.append("file-browser-acceleration")
 if args.modifiers:
     components.extend(["config-backup","modifier-manager"])
 if args.paging:components.append("better-light-paging")
@@ -76,6 +81,12 @@ with TemporaryDirectory(prefix="retas-cel-qa-") as temp:
     ref = lab / "scene/A0018.dga"
     if args.overlay:
         shutil.copyfile(cut / "Inbetween/A/A0002.dga",ref)
+    if args.browser_drawing:
+        owner = args.browser_drawing.resolve(strict=True)
+        browser_cut = owner.parents[2]
+        if not any(browser_cut.glob("*.sxf")):
+            parser.error("--browser-drawing expects a drawing under cut/category/track")
+        original = owner.read_bytes()
     ref_original=ref.read_bytes()
     if args.drop_owner:
         track = lab / "drop-track"
@@ -109,6 +120,11 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h,RetasPlugin* p) {
   if(GetEnvironmentVariableW(L"RETAS_CEL_QA_WHOLE",NULL,0))RegSetValueExW(config,L"Whole",0,REG_DWORD,(BYTE*)&one,4);
   if(GetEnvironmentVariableW(L"RETAS_CEL_QA_OVERLAY",NULL,0))RegSetValueExW(config,L"Overlay",0,REG_DWORD,(BYTE*)&one,4);
   if(GetEnvironmentVariableW(L"RETAS_CEL_QA_PAGING",NULL,0)){RegSetValueExW(config,L"PagingEnabled",0,REG_DWORD,(BYTE*)&one,4);RegSetValueExW(config,L"OrdinaryDigits",0,REG_DWORD,(BYTE*)&one,4);}
+  WCHAR value[2];
+  if(GetEnvironmentVariableW(L"RETAS_QA_NEIGHBOR_MODE",value,2) && value[0]!=L'0'){
+    DWORD mode=value[0]-L'0';
+    RegSetValueExW(config,L"ReferenceNeighbors",0,REG_DWORD,(BYTE*)&mode,4);
+  }
   RegCloseKey(config);
   return TRUE;
 }
@@ -119,6 +135,17 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h,RetasPlugin* p) {
     if args.paging:env["RETAS_CEL_QA_PAGING"]="1"
     if args.overlay:env["RETAS_CEL_QA_OVERLAY"]="1"
     if args.whole:env["RETAS_CEL_QA_WHOLE"]="1"
+    if args.neighbors:
+        track = lab / "NeighborTrack"
+        track.mkdir()
+        for i in range(1, 4):
+            (track / f"N{i:04}.dga").write_bytes(original)
+        env["RETAS_QA_NEIGHBOR_PATH"] = str(track / "N0002.dga")
+        env["RETAS_QA_NEIGHBOR_MODE"] = str(["skip", "film", "light"].index(args.neighbors))
+    if args.browser_drawing:
+        env["RETAS_QA_BROWSER_CUT"] = str(browser_cut)
+        env["RETAS_QA_BROWSER_CATEGORY"] = owner.parent.parent.name
+        env["RETAS_QA_BROWSER_TRACK"] = owner.parent.name
     test_packages = []
     for key, order, deps, src in [
         ("cel-qa-profile",0,[],profile),
@@ -153,7 +180,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h,RetasPlugin* p) {
                     if checks != result:
                         result = checks
                         last_progress = time.monotonic()
-                if result.get("finished") and (args.whole or args.drop_owner or ref.read_bytes() != ref_original):
+                if result.get("finished") and (args.browser_drawing or args.neighbors or args.whole or args.drop_owner or ref.read_bytes() != ref_original):
                     break
                 time.sleep(.1)
             else:

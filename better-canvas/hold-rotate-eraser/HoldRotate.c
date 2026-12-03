@@ -420,6 +420,12 @@ static LRESULT CALLBACK canvas_proc(HWND canvas, UINT message, WPARAM wp,
     refresh_cursor(canvas, FALSE);
     return 0;
   }
+  if (message == WM_MOUSEMOVE || message == WM_POINTERUPDATE) {
+    LRESULT result = DefSubclassProc(canvas, message, wp, lp);
+    if (!GetCapture() && (cursor_was_rotating || modifier_manager->pressed()))
+      refresh_cursor(canvas, FALSE);
+    return result;
+  }
   if (message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
     LRESULT result = DefSubclassProc(canvas, message, wp, lp);
     return refresh_cursor(canvas, TRUE) ? TRUE : result;
@@ -698,9 +704,18 @@ void __fastcall handle_canvas_hover(BYTE* tool, void* unused, BYTE* view,
     draw_cursor(canvas, view, after, packet, FALSE);
     queue_refresh(canvas);
   } else {
-    cursor_window = canvas;
-    cursor_tool = tool;
-    cursor_was_rotating = rotating;
+    // Some tool hover methods skip their cursor pass while a modifier is down.
+    // WinTab supplies the authoritative pen coordinates in this packet.
+    UINT mask = modifier_manager->pressed();
+    if (after == selected && !GetCapture() &&
+        (rotating ||
+         (mask && modifier_manager->resolve(view, mask) != ModNative))) {
+      draw_cursor(canvas, view, tool, packet, rotating);
+    } else {
+      cursor_window = canvas;
+      cursor_tool = tool;
+      cursor_was_rotating = rotating;
+    }
   }
 }
 

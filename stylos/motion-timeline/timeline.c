@@ -18,6 +18,7 @@ static BOOL launching, attach_pending, added_child_clip;
 static HDC back_dc;
 static HBITMAP back_bitmap;
 static SIZE back_size;
+static DWORD* back_pixels;
 static BOOL repaint_back;
 static BOOL seek_native, filtered;
 static BYTE* image_base;
@@ -334,9 +335,49 @@ static void release_back_buffer(void) {
     DeleteDC(back_dc);
   if (back_bitmap)
     DeleteObject(back_bitmap);
+  back_pixels = NULL;
   back_dc = NULL;
   back_bitmap = NULL;
   back_size = (SIZE){0, 0};
+}
+// Invert the projected image basis once per paint. Intersect each scanline
+// with the paper before sampling, including when the canvas is mirrored.
+static void draw_rotated(const POINT dest[3]) {
+  double ax = (double)dest[1].x - dest[0].x, ay = (double)dest[1].y - dest[0].y;
+  double bx = (double)dest[2].x - dest[0].x, by = (double)dest[2].y - dest[0].y;
+  double det = ax * by - ay * bx;
+  if (!det)
+    return;
+  GdiFlush();
+  double du = by * bitmap_size.cx / det, dv = -ay * bitmap_size.cy / det;
+  for (int y = 0; y < back_size.cy; ++y) {
+    double dy = y + 0.5 - dest[0].y, dx = 0.5 - dest[0].x;
+    double u = dx * du - dy * bx * bitmap_size.cx / det;
+    double v = dx * dv + dy * ax * bitmap_size.cy / det;
+    double lo = 0, hi = back_size.cx - 1;
+    if (du) {
+      double a = -u / du, b = (bitmap_size.cx - u) / du;
+      lo = fmax(lo, fmin(a, b));
+      hi = fmin(hi, fmax(a, b));
+    } else if (u < 0 || u >= bitmap_size.cx)
+      continue;
+    if (dv) {
+      double a = -v / dv, b = (bitmap_size.cy - v) / dv;
+      lo = fmax(lo, fmin(a, b));
+      hi = fmin(hi, fmax(a, b));
+    } else if (v < 0 || v >= bitmap_size.cy)
+      continue;
+    if (lo > hi)
+      continue;
+    int first_x = (int)ceil(lo), last_x = (int)floor(hi);
+    u += first_x * du;
+    v += first_x * dv;
+    DWORD* row = back_pixels + (size_t)y * back_size.cx;
+    for (int x = first_x; x <= last_x; ++x, u += du, v += dv) {
+      if (u >= 0 && v >= 0 && u < bitmap_size.cx && v < bitmap_size.cy)
+        row[x] = ((DWORD*)bits)[(size_t)(int)v * bitmap_size.cx + (int)u];
+    }
+  }
 }
 static BOOL prepare_back_buffer(HDC target, RECT rect) {
   if (rect.right <= 0 || rect.bottom <= 0)
@@ -344,7 +385,10 @@ static BOOL prepare_back_buffer(HDC target, RECT rect) {
   if (rect.right != back_size.cx || rect.bottom != back_size.cy) {
     release_back_buffer();
     back_dc = CreateCompatibleDC(target);
-    back_bitmap = CreateCompatibleBitmap(target, rect.right, rect.bottom);
+    BITMAPINFO info;
+    bitmap_info(&info, rect.right, rect.bottom);
+    back_bitmap = CreateDIBSection(target, &info, DIB_RGB_COLORS,
+                                   (void**)&back_pixels, NULL, 0);
     if (!back_dc || !back_bitmap || !SelectObject(back_dc, back_bitmap)) {
       release_back_buffer();
       return FALSE;
@@ -377,7 +421,7 @@ static BOOL prepare_back_buffer(HDC target, RECT rect) {
                    dest[2].y - dest[0].y, mem, 0, 0, bitmap_size.cx,
                    bitmap_size.cy, SRCCOPY);
       else
-        PlgBlt(dc, dest, mem, 0, 0, bitmap_size.cx, bitmap_size.cy, NULL, 0, 0);
+        draw_rotated(dest);
     } else if (dw == bitmap_size.cx && dh == bitmap_size.cy)
       BitBlt(dc, (rect.right - dw) / 2, (rect.bottom - dh) / 2, dw, dh, mem, 0,
              0, SRCCOPY);

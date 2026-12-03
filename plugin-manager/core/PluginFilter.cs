@@ -17,10 +17,58 @@ internal sealed class FilterConditions {
     }
 }
 
+internal sealed class DependencyIndex {
+    readonly Dictionary<string, Plugin> catalog;
+    readonly ILookup<string, Plugin> children;
+
+    internal DependencyIndex(IEnumerable<Plugin> plugins) {
+        catalog = plugins.ToDictionary(p => p.id, StringComparer.Ordinal);
+        var edges = from child in catalog.Values
+                    from dependency in (child.requires ?? new Dependency[0]).Concat(child.optionalRequires ?? new Dependency[0])
+                    select new { child, dependency.id };
+        children = edges.ToLookup(edge => edge.id, edge => edge.child, StringComparer.Ordinal);
+    }
+
+    internal IEnumerable<Plugin> Parents {
+        get { return catalog.Values.Where(p => HasChildren(p.id)).OrderBy(p => p.name).ThenBy(p => p.id); }
+    }
+    internal bool HasChildren(string id) {
+        return id != null && catalog.ContainsKey(id) && children.Contains(id);
+    }
+    internal string Name(string id) {
+        Plugin plugin;
+        return catalog.TryGetValue(id, out plugin) ? plugin.name : id;
+    }
+    internal HashSet<string> Family(string id) {
+        var found = new HashSet<string>(StringComparer.Ordinal) { id };
+        var pending = new Queue<string>();
+        pending.Enqueue(id);
+        while (pending.Count != 0) {
+            foreach (var child in children[pending.Dequeue()]) {
+                if (found.Add(child.id)) pending.Enqueue(child.id);
+            }
+        }
+        return found;
+    }
+
+    internal string Describe(Plugin plugin) {
+        var required = (plugin.requires ?? new Dependency[0]).Select(d => Name(d.id));
+        var optional = (plugin.optionalRequires ?? new Dependency[0]).Select(d => Name(d.id) + "（可选）");
+        return String.Join("、", required.Concat(optional));
+    }
+}
+
 internal sealed class PluginFilter {
     internal readonly FilterConditions include = new FilterConditions { all = true };
     internal readonly FilterConditions exclude = new FilterConditions();
-    internal bool Active { get { return !include.Empty || !exclude.Empty; } }
+    internal string parent;
+    internal bool Active { get { return parent!=null || !include.Empty || !exclude.Empty; } }
+    internal IEnumerable<Plugin> Rows(IEnumerable<Plugin> plugins, DependencyIndex index) {
+        if(!index.HasChildren(parent))parent=null;
+        var family=parent==null?null:index.Family(parent);
+        return plugins.Where(p => (family != null && p.id == parent) ||
+            ((family == null || family.Contains(p.id)) && Matches(p)));
+    }
     internal bool Matches(Plugin plugin) {
         return (include.Empty || include.Matches(plugin)) && (exclude.Empty || !exclude.Matches(plugin));
     }
@@ -36,18 +84,29 @@ internal sealed class PluginFilterWindow : Form {
         MinimumSize = new Size(560, 350);
         ClientSize = new Size(630, 410);
         Font = new Font("Microsoft YaHei UI", 9);
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(8) };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(8) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
+        var parents = new DependencyIndex(plugins).Parents.ToArray();
+        var dependencyRow = new FlowLayoutPanel { AutoSize=true, Dock=DockStyle.Fill };
+        dependencyRow.Controls.Add(new Label { Text="依赖于", AutoSize=true, Anchor=AnchorStyles.Left });
+        var choice = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=300 };
+        choice.Items.Add("全部插件");
+        foreach(var p in parents)choice.Items.Add(p.name+" ("+p.id+")");
+        choice.SelectedIndex=Array.FindIndex(parents,p=>p.id==current.parent)+1;
+        result.parent=choice.SelectedIndex==0?null:current.parent;
+        choice.SelectedIndexChanged+=(s,e)=>result.parent=choice.SelectedIndex==0?null:parents[choice.SelectedIndex-1].id;
+        dependencyRow.Controls.Add(choice);root.Controls.Add(dependencyRow,0,0);root.SetColumnSpan(dependencyRow,2);
         var tags = plugins.SelectMany(p => p.tags ?? new string[0]).Concat(current.include.tags).Concat(current.exclude.tags);
         var authors = plugins.SelectMany(p => p.authors ?? new string[0]).Concat(current.include.authors).Concat(current.exclude.authors);
         AddGroup(root, 0, "包含", tags, authors, current.include, result.include);
         AddGroup(root, 1, "排除", tags, authors, current.exclude, result.exclude);
         var bottom = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = true };
-        root.Controls.Add(bottom, 0, 1);
+        root.Controls.Add(bottom, 0, 2);
         root.SetColumnSpan(bottom, 2);
         var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel };
         var ok = new Button { Text = "确定", DialogResult = DialogResult.OK };
@@ -60,7 +119,7 @@ internal sealed class PluginFilterWindow : Form {
     static void AddGroup(TableLayoutPanel root, int column, string title, IEnumerable<string> tags,
                          IEnumerable<string> authors, FilterConditions current, FilterConditions next) {
         var group = new GroupBox { Text = title, Dock = DockStyle.Fill };
-        root.Controls.Add(group, column, 0);
+        root.Controls.Add(group, column, 1);
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(5) };
         group.Controls.Add(panel);
         for (int i = 0; i < 5; i++)
