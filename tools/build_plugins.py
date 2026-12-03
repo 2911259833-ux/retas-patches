@@ -64,9 +64,13 @@ def build(manifest,args):
             env=dict(os.environ,PATH=str(Path(args.zig).resolve().parent)+os.pathsep+os.environ["PATH"])
             subprocess.run([shutil.which("pwsh") or "powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",folder/recipe["runtimeBuild"],
                             "-OutputDirectory",d,*extra],env=env,check=True)
-            for name in p["files"]:
+            for name in p.get("files", []):
                 path=d/name if (d/name).exists() else folder/name
                 members["files/"+name]=path.read_bytes()
+            for name in p.get("assets", []):
+                members["payload/"+name]=(d/name).read_bytes()
+            for name in recipe.get("runtimeNotices", []):
+                members[name]=(d/name).read_bytes()
         if recipe.get("imageBuilder"):
             sys.path.insert(0,str(Path(__file__).resolve().parent))
             from linked_images import LinkedImages

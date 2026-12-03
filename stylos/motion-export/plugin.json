@@ -1,0 +1,47 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "motion-export",
+  "name": "导出动检预览视频",
+  "settings": "导出动检预览视频",
+  "version": "1.1.1",
+  "order": 22,
+  "module": "module.dll",
+  "requires": [
+    {
+      "id": "exposure-cache",
+      "ranges": [
+        {
+          "minimum": "1.1.0"
+        }
+      ]
+    },
+    {
+      "id": "background-tasks",
+      "ranges": [
+        {
+          "minimum": "1.2.0"
+        }
+      ]
+    },
+    {
+      "id": "cel-cache",
+      "ranges": [
+        {
+          "minimum": "1.1.2"
+        }
+      ]
+    }
+  ],
+  "assets": [
+    "StylosVideoEncoder.dll",
+    "avcodec-61.dll",
+    "avformat-61.dll",
+    "avutil-59.dll",
+    "swscale-8.dll"
+  ],
+  "tags": [
+    "后台任务",
+    "动检"
+  ]
+}
