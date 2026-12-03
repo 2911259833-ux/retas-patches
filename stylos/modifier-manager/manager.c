@@ -2,12 +2,15 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shlobj.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <wchar.h>
+
 #include "model.h"
 
 enum { SettingsCommand = 0x6e75 };
@@ -414,6 +417,70 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
     EnableMenuItem((HMENU)wp, SettingsCommand, MF_BYCOMMAND | MF_ENABLED);
   return r;
 }
+// The host can move the pen and dispatch strokes without repainting the
+// transient tool cursor. Use the same native packet and cursor renderer as
+// hold-rotate. Never enter a tool's drag or hover action to refresh an icon.
+static HWND cursor_canvas, watched_canvas;
+static BYTE* cursor_tool;
+static BOOL refresh_managed_cursor(HWND w, BOOL force) {
+  UINT mask = physical();
+  if ((!mask && w != cursor_canvas) || GetCapture())
+    return FALSE;
+  BYTE* view = view_for(w);
+  if (!view || view != active_view())
+    return FALSE;
+  POINT pt;
+  if (!GetCursorPos(&pt))
+    return FALSE;
+  HWND hit = WindowFromPoint(pt);
+  if (hit != w && !IsChild(w, hit))
+    return FALSE;
+  DWORD action = resolve(view, mask);
+  if (action == ModRotate) {
+    // Hold-rotate also knows about pending shapes and the eraser end of the
+    // pen.
+    cursor_canvas = NULL;
+    cursor_tool = NULL;
+    return FALSE;
+  }
+  if (action == ModNative && w != cursor_canvas)
+    return FALSE;
+  BYTE* tool = ((Method)(image + 0x59af0))(view);
+  if (!tool)
+    return FALSE;
+  typedef struct {
+    double axes[5];
+    DWORD kind, reserved;
+  } Packet;
+  typedef Packet*(__cdecl * ReadMouse)(Packet*, BYTE*);
+  typedef void(__thiscall * Cursor)(BYTE*, BYTE*, const Packet*);
+  Packet packet;
+  ((ReadMouse)(image + 0x1312e0))(&packet, view);
+  if (force || w != cursor_canvas || tool != cursor_tool)
+    *(DWORD*)(tool + 0x48) = UINT32_MAX;
+  BYTE* selected_tool = current_tool();
+  if (tool != selected_tool && ptr(selected_tool, 0x58))
+    ((void(__thiscall*)(BYTE*))(image + 0x719b0))(ptr(selected_tool, 0x58));
+  ((Cursor)(image + 0x131920))(tool, view, &packet);
+  cursor_canvas = action == ModNative ? NULL : w;
+  cursor_tool = cursor_canvas ? tool : NULL;
+  return TRUE;
+}
+static LRESULT CALLBACK cursor_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
+                                    UINT_PTR id, DWORD_PTR data) {
+  LRESULT result = DefSubclassProc(w, m, wp, lp);
+  if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT &&
+      refresh_managed_cursor(w, TRUE))
+    return TRUE;
+  if (m == WM_MOUSEMOVE || m == WM_POINTERUPDATE || m == WM_CAPTURECHANGED)
+    refresh_managed_cursor(w, FALSE);
+  if (m == WM_NCDESTROY && watched_canvas == w) watched_canvas = NULL;
+  if ((m == WM_NCDESTROY || m == WM_KILLFOCUS) && cursor_canvas == w) {
+    cursor_canvas = NULL;
+    cursor_tool = NULL;
+  }
+  return result;
+}
 static void WINAPI observe(MSG* msg) {
   if (live.version == 1) {
     BYTE* prefs = ptr(app(), 0x7c);
@@ -424,6 +491,23 @@ static void WINAPI observe(MSG* msg) {
   }
   if (!keyboardHook)
     track_space(msg);
+  BOOL key_change =
+      (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN ||
+       msg->message == WM_KEYUP || msg->message == WM_SYSKEYUP) &&
+      (msg->wParam == VK_CONTROL || msg->wParam == VK_SHIFT ||
+       msg->wParam == VK_MENU || msg->wParam == VK_SPACE);
+  if (key_change ||
+      ((msg->message == WM_MOUSEMOVE || msg->message == WM_POINTERUPDATE) &&
+       physical())) {
+    HWND w = key_change ? GetFocus() : msg->hwnd;
+    if (view_for(w)) {
+      if (watched_canvas != w &&
+          SetWindowSubclass(w, cursor_proc, (UINT_PTR)cursor_proc, 0))
+        watched_canvas = w;
+      if (key_change)
+        refresh_managed_cursor(w, TRUE);
+    }
+  }
   if (!editing && space_enabled() && msg->wParam == VK_SPACE &&
       (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN ||
        msg->message == WM_KEYUP || msg->message == WM_SYSKEYUP) &&
