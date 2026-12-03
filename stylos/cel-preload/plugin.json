@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "cel-preload",
   "name": "后台加载胶片",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "module": "module.dll",
   "requires": [
     {

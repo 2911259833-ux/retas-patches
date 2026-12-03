@@ -156,9 +156,7 @@ static void close_rows(Canvas* c, int mode) {
     }
   }
 }
-static void remove_selection(Canvas* c) {
-  close_rows(c, 0);
-}
+static void remove_selection(Canvas* c);
 enum { RemoveRows = 0x7801, FirstCanvas = 0x7802 };
 typedef struct {
   HMENU menu, destinations;

@@ -5,6 +5,7 @@
 
 #include "../../retas-devkit/cel_canvas.h"
 #include "../../retas-devkit/plugin.h"
+#include "../multi-cel/preferences.h"
 static const RetasCelCanvas* api;
 static RetasCelSurface cel_surface;
 static RetasReferenceStatus reference_status;
@@ -22,6 +23,27 @@ typedef struct Group {
   Member* members;
 } Group;
 static Group* groups;
+static DWORD neighbor_mode;
+static RetasLoadReferenceNeighbors load_neighbors;
+static HWND WINAPI settings(HWND parent, RECT area) {
+  HWND page = page_window(parent, area);
+  setting_control(page, L"STATIC", L"登记参考张时，同轨其他胶片", 0, 0, 8, 8,
+                  280, 22);
+  HWND box =
+      setting_control(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP,
+                      101, 8, 34, 240, 120);
+  const WCHAR* names[] = {L"不加载（默认）", L"加载到胶片组",
+                          L"加载到透光台组"};
+  for (int i = 0; i < 3; ++i)
+    SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)names[i]);
+  SendMessageW(box, CB_SETCURSEL, neighbor_mode, 0);
+  return page;
+}
+static void WINAPI accept_settings(HWND page) {
+  DWORD index = (DWORD)SendDlgItemMessageW(page, 101, CB_GETCURSEL, 0, 0);
+  if (index <= LightNeighbors && pref_set(L"ReferenceNeighbors", index))
+    neighbor_mode = index;
+}
 static BOOL WINAPI inspect_row(DWORD id, int index, RetasLightCel* cel) {
   RetasCanvasInfo info;
   if (!api->info(id, &info) || index < 0 || !cel) {
@@ -86,7 +108,8 @@ static Group* group_for(DWORD id) {
   }
   return g;
 }
-static Member* member_for(Group* g, BYTE* row, const WCHAR* path) {
+static Member* member_for(Group* g, BYTE* row, const WCHAR* path,
+                          BOOL discovered) {
   Member* m = g->members;
   while (m && (m->native_row != row || _wcsicmp(m->path, path))) {
     m = m->next;
@@ -101,6 +124,8 @@ static Member* member_for(Group* g, BYTE* row, const WCHAR* path) {
     m->next = g->members;
     g->members = m;
     api->add(g->id, path, CelLightTable);
+    if (discovered && load_neighbors && neighbor_mode)
+      load_neighbors(g->id, row, neighbor_mode);
   }
   return m;
 }
@@ -109,10 +134,11 @@ static void WINAPI track_drop(DWORD id, BYTE* row, const WCHAR* path) {
   if (!g) {
     return;
   }
-  Member* m = member_for(g, row, path);
+  Member* m = member_for(g, row, path, FALSE);
   if (m) {
     // A cached native row can leave and re-enter between two timer ticks.
     api->add(id, path, CelLightTable);
+    m->seen = TRUE;
     m->stamp = (FILETIME){0};
   }
 }
@@ -125,7 +151,11 @@ static void CALLBACK tick(HWND w, UINT msg, UINT_PTR timer, DWORD now) {
       link = &g->next;
     } else {
       *link = g->next;
-      clear_absent(g);
+      while (g->members) {
+        Member* m = g->members;
+        g->members = m->next;
+        free(m);
+      }
       free(g);
     }
   }
@@ -148,7 +178,7 @@ static void CALLBACK tick(HWND w, UINT msg, UINT_PTR timer, DWORD now) {
     if (!row || !light_path(row, path)) {
       continue;
     }
-    Member* m = member_for(g, row, path);
+    Member* m = member_for(g, row, path, TRUE);
     if (!m) {
       return;
     }
@@ -217,6 +247,12 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   if (!api || !cel_surface) {
     return FALSE;
   }
+  neighbor_mode = pref_get(L"ReferenceNeighbors", SkipNeighbors);
+  if (neighbor_mode > LightNeighbors)
+    neighbor_mode = SkipNeighbors;
+  load_neighbors = h->service(RETAS_LOAD_REFERENCE_NEIGHBORS);
+  p->create_page = settings;
+  p->accept_page = accept_settings;
   UINT_PTR timer = SetTimer(NULL, 0, 160, tick);
   if (timer && h->provide(RETAS_CANVAS_LIGHT_TABLE, (void*)&light_api)) {
     h->provide(RETAS_TRACK_LIGHT_ROW, (void*)track_drop);

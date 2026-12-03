@@ -81,8 +81,7 @@ static BOOL canvas_file(const WCHAR* path) {
   }
   return FALSE;
 }
-static int sequence_path(BYTE* window, int index, WCHAR out[MAX_PATH]) {
-  BYTE* list = window ? *(BYTE**)(window + 0xa4) : NULL;
+static int sequence_entry(BYTE* list, int index, WCHAR out[MAX_PATH]) {
   int n = list ? *(int*)(list + 0x20) : 0;
   if (n < 0 || n > 1000000) {
     return 0;
@@ -103,6 +102,9 @@ static int sequence_path(BYTE* window, int index, WCHAR out[MAX_PATH]) {
   BOOL ok = to_wide(&path, out) && canvas_file(out);
   path_destroy(&path);
   return ok;
+}
+static int sequence_path(BYTE* window, int index, WCHAR out[MAX_PATH]) {
+  return sequence_entry(window ? *(BYTE**)(window + 0xa4) : NULL, index, out);
 }
 static BOOL switch_path(BYTE* window, const WCHAR* path, BOOL autosave) {
   typedef int(CELCALL * Query)(BYTE*);
