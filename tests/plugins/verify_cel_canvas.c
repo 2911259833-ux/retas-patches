@@ -1,12 +1,14 @@
 // A disposable integration-test plugin. Set RETAS_CEL_QA to an output file
 // and open A0017.dga from a disposable sequence with A0008 missing.
 #define UNICODE
+#include <stdint.h>
 #include <stdio.h>
 
 #include "../../retas-devkit/cel_canvas.h"
 #include "../../retas-devkit/modifiers.h"
 #include "../../retas-devkit/plugin.h"
 #include "../../stylos/canvas-light-table/light_table.h"
+#include <commctrl.h>
 static const RetasCanvasLightTable* light;
 static const RetasShortcutsV2* test_keys;
 static BOOL original_light_visibility;
@@ -378,6 +380,191 @@ static void pair_drop_probe(RetasCanvasInfo* info, UINT_PTR timer,
          *(int*)(set + 0x34) == stage + 1);
   ++stage;
 }
+static BOOL CALLBACK find_browser_tree(HWND w, LPARAM arg) {
+  WCHAR cls[32];
+  if (GetClassNameW(w, cls, ARRAYSIZE(cls)) && !wcscmp(cls, WC_TREEVIEWW) &&
+      GetClassNameW(GetParent(w), cls, ARRAYSIZE(cls)) &&
+      !wcscmp(cls, L"CBrowseWindow")) {
+    *(HWND*)arg = w;
+    return FALSE;
+  }
+  return TRUE;
+}
+static HTREEITEM child_named(HWND tree, HTREEITEM parent, const WCHAR* name) {
+  HTREEITEM child = TreeView_GetChild(tree, parent);
+  for (; child; child = TreeView_GetNextSibling(tree, child)) {
+    WCHAR label[MAX_PATH];
+    TVITEMW item = {.mask = TVIF_TEXT,
+                    .hItem = child,
+                    .pszText = label,
+                    .cchTextMax = MAX_PATH};
+    if (SendMessageW(tree, TVM_GETITEMW, 0, (LPARAM)&item) &&
+        !_wcsicmp(label, name))
+      return child;
+  }
+  return NULL;
+}
+static void browser_probe(HWND frame, const WCHAR* cut) {
+  HWND tree = NULL;
+  LONGLONG start = drag_clock_us();
+  EnumChildWindows(frame, find_browser_tree, (LPARAM)&tree);
+  if (!tree) {
+    SendMessageW(frame, WM_COMMAND, 0x9cfa, 0);
+    EnumChildWindows(frame, find_browser_tree, (LPARAM)&tree);
+  }
+  record("open_browser_us", (int)(drag_clock_us() - start));
+  BYTE* window =
+      tree ? (BYTE*)GetWindowLongPtrW(GetParent(tree), GWLP_USERDATA) : NULL;
+  BYTE* view = window ? *(BYTE**)(window + 0x24) : NULL;
+  if (!view || *(HWND*)(view + 0x220) != tree) {
+    record("browser_found", 0);
+    return;
+  }
+  NativePath path;
+  if (!make_path(cut, &path)) {
+    record("cut_path", 0);
+    return;
+  }
+  start = drag_clock_us();
+  ((void(CELCALL*)(BYTE*, NativePath*))(image + 0xbf650))(view, &path);
+  RedrawWindow(GetParent(tree), NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+  record("open_cut_us", (int)(drag_clock_us() - start));
+  path_destroy(&path);
+  HTREEITEM root = TreeView_GetSelection(tree);
+  TreeView_Expand(tree, root, TVE_COLLAPSE | TVE_COLLAPSERESET);
+  start = drag_clock_us();
+  TreeView_Expand(tree, root, TVE_EXPAND);
+  RedrawWindow(GetParent(tree), NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+  record("expand_cut_us", (int)(drag_clock_us() - start));
+  WCHAR name[MAX_PATH];
+  GetEnvironmentVariableW(L"RETAS_QA_BROWSER_CATEGORY", name, MAX_PATH);
+  HTREEITEM category = child_named(tree, root, name);
+  if (!category) {
+    record("category_found", 0);
+    return;
+  }
+  start = drag_clock_us();
+  TreeView_Expand(tree, category, TVE_EXPAND);
+  RedrawWindow(GetParent(tree), NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+  record("expand_category_us", (int)(drag_clock_us() - start));
+  GetEnvironmentVariableW(L"RETAS_QA_BROWSER_TRACK", name, MAX_PATH);
+  HTREEITEM track = child_named(tree, category, name);
+  start = drag_clock_us();
+  if (track)
+    TreeView_SelectItem(tree, track);
+  RedrawWindow(GetParent(tree), NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+  record("open_track_us", (int)(drag_clock_us() - start));
+  record("selected_track", track && TreeView_GetSelection(tree) == track);
+}
+static void check_plane(HWND canvas, UINT digit, const char* label) {
+  BYTE* view = *(BYTE**)(cel_window(canvas) + 0x24);
+  BYTE* doc = cel_doc(cel_window(canvas));
+  BYTE* layer = ((BYTE * (CELCALL*)(void*))(image + 0x212af0))(doc + 0x230);
+  typedef int(CELCALL * Digit)(BYTE*, UINT);
+  // Set a different colour first. Exercise the exact native key entry even
+  // when no message is available for the paging hook to consume.
+  ((Digit)(image + 0x65580))(view, digit);
+  int native_choice = *(int*)(layer + 0x9c + 0x28);
+  ((Digit)(image + 0x65580))(view, '5');
+  int before = *(int*)(layer + 0x9c + 0x28);
+  ((Digit)(image + 0x6c7a0))(view, digit);
+  BYTE* after = cel_doc(cel_window(canvas));
+  record(label, doc == after && before != native_choice &&
+                    before == *(int*)(layer + 0x9c + 0x28));
+}
+static void neighbor_probe(RetasCanvasInfo* info, UINT_PTR timer,
+                           const WCHAR* path) {
+  static DWORD registered_at;
+  BYTE* set = current_set(info->window);
+  HWND film = film_window();
+  if (!set || !film)
+    return;
+  if (!registered_at) {
+    NativePath file;
+    if (!make_path(path, &file))
+      return;
+    BYTE* row =
+        ((BYTE * (CELCALL*)(void*, NativePath*, int))(image + 0x202210))(
+            set, &file, -1);
+    path_destroy(&file);
+    if (row) {
+      BYTE* call = image + 0xdd58f;
+      ((int(CELCALL*)(BYTE*))(call + 5 + *(int32_t*)(call + 1)))(row);
+      record("preview_registration_defers_document", !*(BYTE**)(row + 0xc));
+      registered_at = GetTickCount();
+    }
+    return;
+  }
+  if (GetTickCount() - registered_at < 2000)
+    return;
+  WCHAR mode_text[2];
+  GetEnvironmentVariableW(L"RETAS_QA_NEIGHBOR_MODE", mode_text, 2);
+  int mode = mode_text[0] - L'0', refs = 0, ordinary = 0;
+  RetasCanvasRow row;
+  for (unsigned i = 0; api->row(info->id, i, &row); ++i) {
+    if (wcsstr(row.path, L"NeighborTrack")) {
+      if (row.source & CelLightTable)
+        ++refs;
+      else
+        ++ordinary;
+    }
+  }
+  int n = *(int*)(set + 0x34);
+  if (refs < (mode == LightNeighbors ? 3 : 1) ||
+      ordinary < (mode == FilmNeighbors ? 2 : 0))
+    return;
+  record("neighbor_destination",
+         refs == (mode == LightNeighbors ? 3 : 1) &&
+             ordinary == (mode == FilmNeighbors ? 2 : 0) && n == refs);
+  static DWORD scrolled;
+  BYTE* palette = (BYTE*)GetWindowLongPtrW(film, GWLP_USERDATA);
+  if (!scrolled) {
+    BYTE** items = *(BYTE***)(set + 0x1c);
+    for (int i = 0; i < n; ++i)
+      *(int*)(items[i] + 0x54) = i == 0;
+    BYTE* combo =
+        ((BYTE * (CELCALL*)(void*, int))(image + 0x2f420))(palette, 100);
+    *(int*)(combo + 0x58) = 1;
+    film_command(film, 100, 1);
+    SendMessageW(film, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    scrolled = GetTickCount();
+    return;
+  }
+  if (GetTickCount() - scrolled < 500)
+    return;
+  if (mode == FilmNeighbors) {
+    ((void(CELCALL*)(BYTE*, int))(image + 0xd91a0))(light_palette(), 0);
+    BYTE* button =
+        ((BYTE * (CELCALL*)(void*, int))(image + 0x2f420))(palette, 110);
+    record("reference_delete_button_enabled", !!(*(DWORD*)(button + 8) & 2));
+    RedrawWindow(film, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    BYTE* open =
+        ((BYTE * (CELCALL*)(void*, int))(image + 0x2f420))(palette, 109);
+    RECT rect = *(RECT*)(open + 0x10);
+
+    HDC dc = GetDC(film);
+    unsigned colored = 0;
+    for (int y = rect.top; y < rect.bottom; y++)
+      for (int x = rect.left; x < rect.right; x++) {
+        COLORREF px = GetPixel(dc, x, y);
+        if (px != CLR_INVALID && GetRValue(px) > GetBValue(px) + 60)
+          ++colored;
+      }
+    ReleaseDC(film, dc);
+    record("folder_icon_has_colour", colored > 4);
+    SendMessageW(film, WM_MOUSEMOVE, 0,
+                 MAKELPARAM(rect.left + 4, rect.top + 4));
+    record("folder_hover_is_arrow",
+           GetCursor() == LoadCursorW(NULL, IDC_ARROW));
+    click_film_button(film, 110);
+    record("toolbar_removes_native_reference", *(int*)(set + 0x34) == n - 1);
+  } else {
+    SendMessageW(film, WM_KEYDOWN, VK_DELETE, 0);
+    record("delete_native_reference", *(int*)(set + 0x34) == n - 1);
+  }
+  record("finished", 1);
+  KillTimer(NULL, timer);
+}
 static void CALLBACK run(HWND w, UINT m, UINT_PTR id, DWORD now) {
   RetasCanvasInfo info;
   if (++tries > 400) {
@@ -389,6 +576,16 @@ static void CALLBACK run(HWND w, UINT m, UINT_PTR id, DWORD now) {
     return;
   }
   WCHAR last[MAX_PATH];
+  if (GetEnvironmentVariableW(L"RETAS_QA_BROWSER_CUT", last, MAX_PATH)) {
+    KillTimer(NULL, id);
+    browser_probe(GetAncestor(info.window, GA_ROOT), last);
+    record("finished", 1);
+    return;
+  }
+  if (GetEnvironmentVariableW(L"RETAS_QA_NEIGHBOR_PATH", last, MAX_PATH)) {
+    neighbor_probe(&info, id, last);
+    return;
+  }
   if (GetEnvironmentVariableW(L"RETAS_CEL_QA_DROP_PAIR", last, MAX_PATH)) {
     pair_drop_probe(&info, id, last);
     return;
@@ -793,6 +990,7 @@ static void CALLBACK run(HWND w, UINT m, UINT_PTR id, DWORD now) {
     return;
   }
   if (stage == 80) {
+    check_plane(info.window, '2', "native_page_digit_preserves_swatch");
     record("digits_stay_on_reference", !_wcsicmp(info.active, other));
     PostMessageW(info.window, WM_SYSKEYDOWN, '3', (1UL << 29) | 1);
     stage = 82;
@@ -860,9 +1058,10 @@ static void CALLBACK run(HWND w, UINT m, UINT_PTR id, DWORD now) {
       }
       zero_checked = TRUE;
       SetActiveWindow(GetAncestor(info.window, GA_ROOT));
-      SetFocus(info.window);
-      PostMessageW(info.window, WM_KEYDOWN, '0', 1);
-      PostMessageW(info.window, WM_KEYUP, '0', 0xc0000001);
+      HWND palette = film_window();
+      SetFocus(palette);
+      PostMessageW(palette, WM_KEYDOWN, '0', 1);
+      PostMessageW(palette, WM_KEYUP, '0', 0xc0000001);
       stage = 87;
       return;
     }
@@ -1076,6 +1275,7 @@ static void CALLBACK run(HWND w, UINT m, UINT_PTR id, DWORD now) {
   }
   if (stage == 86) {
     RetasCanvasRow third;
+    check_plane(info.window, '3', "native_ordinary_digit_preserves_swatch");
     record("ordinary_digits_select_by_panel_order",
            api->row(info.id, 2, &third) && !_wcsicmp(info.active, third.path));
     stage = 10;
