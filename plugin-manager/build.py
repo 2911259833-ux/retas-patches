@@ -17,7 +17,7 @@ from release_output import add_output_options, output_directory, write_archive
 from release_docs import publish_documents
 from stylos260 import link_canvas, digest
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 
 BASES = {"b39fd73bb4a186c1e57a5425e42004d0292c1a9699cb0fe1d87c99940170cc8d",
          "1671d29cd1ae996eadad6c77fe2efab9a2c691261b47354706dc3ee9be57ee97"}

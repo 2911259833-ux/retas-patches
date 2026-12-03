@@ -57,14 +57,20 @@ internal sealed class ManagerWindow:Form {
         var add=new Button();Button(bar,add,"从安装包安装…",delegate{
             using(var f=new OpenFileDialog{Filter="Stylos 插件或合集 ZIP|*.zip",Multiselect=true,Title="选择插件安装包或分发合集"}){
                 if(f.ShowDialog(this)!=DialogResult.OK)return;
-                var input=Packages.FromFiles(f.FileNames,true);
-                if(input.managerUpdate!=null){ConfirmUpdate(input.managerUpdate);return;}
-                var next=draft.Duplicate();foreach(var plugin in input.plugins)engine.Edit(next,plugin,"install");
-                draft=next;RefreshRows();
-                var hints=input.plugins.Where(p=>!saved.plugins.ContainsKey(p.id) && !String.IsNullOrWhiteSpace(p.installHint)).Select(p=>p.installHint);
-                status.Text=String.Join(" ",new[]{"已读取 "+input.plugins.Count+" 个插件。"+input.Notice}.Concat(hints));
+                ImportPackages(f.FileNames);
             }
         });
+        AllowDrop=true;
+        DragEnter+=(s,a)=>{
+            var files=a.Data.GetData(DataFormats.FileDrop) as string[];
+            a.Effect=!waiting && (a.AllowedEffect & DragDropEffects.Copy)!=0 && files!=null && files.Length>0 &&
+                files.All(f=>String.Equals(Path.GetExtension(f),".zip",StringComparison.OrdinalIgnoreCase) && File.Exists(f))
+                ? DragDropEffects.Copy : DragDropEffects.None;
+        };
+        DragDrop+=(s,a)=>{
+            var files=a.Data.GetData(DataFormats.FileDrop) as string[];
+            if(!waiting && files!=null && files.Length>0)Guard(()=>ImportPackages(files));
+        };
         Button(bar,enable,"启用",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,draft.enabled.Contains(p.id)?"disable":"enable");RefreshRows();}});
         Button(bar,remove,"卸载",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,"uninstall");RefreshRows();}});
         Button(bar,settings,"打开设置",OpenSettings);
@@ -99,6 +105,14 @@ internal sealed class ManagerWindow:Form {
         timer.Interval=600;timer.Tick+=(s,a)=>{if(waiting && !engine.Running()){waiting=false;timer.Stop();Guard(Commit);}};
         FormClosing+=(s,a)=>{if(Dirty() && MessageBox.Show(this,"尚有未应用的更改。放弃更改并关闭？",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)a.Cancel=true;};
         RefreshRows();
+    }
+    void ImportPackages(string[] files){
+        var input=Packages.FromFiles(files,true);
+        if(input.managerUpdate!=null){ConfirmUpdate(input.managerUpdate);return;}
+        var next=draft.Duplicate();foreach(var plugin in input.plugins)engine.Edit(next,plugin,"install");
+        draft=next;RefreshRows();
+        var hints=input.plugins.Where(p=>!saved.plugins.ContainsKey(p.id) && !String.IsNullOrWhiteSpace(p.installHint)).Select(p=>p.installHint);
+        status.Text=String.Join(" ",new[]{"已读取 "+input.plugins.Count+" 个插件。"+input.Notice}.Concat(hints));
     }
     async void CheckOnline(){
         try{

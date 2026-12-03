@@ -24,7 +24,7 @@ internal sealed class State {
 }
 internal sealed class Change {public string key,prior,next;}
 internal sealed partial class Engine {
-    internal const string Version="0.6.1";
+    internal const string Version="0.6.2";
     const string BridgeName="StylosCanvasFilter.dll", ExeName="Stylos.exe";
     internal const string Legacy258="73906da16050ced70d7bbc38ce7dcbc7b92cd193888c57ddff34b6162b517b5e";
     const string StateName=".stylos-plugins/installed-v2.json";
