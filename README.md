@@ -87,6 +87,7 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 鼠标指针中心滚轮缩放 | [mousewheel-zoom](better-canvas/zoom/mousewheel-zoom/) | `Stylos-Mousewheel-Zoom-x86-0.2.0.zip` |
 | 双线性与双立方画布显示 | [anti-alias](better-canvas/zoom/anti-alias/) | `Stylos-Better-Canvas-Display-x86-0.2.0.zip` |
 | 悬停选色平面 | [hover-plane-picker](stylos/hover-plane-picker/) | `Stylos-Hover-Plane-Picker-x86-1.1.2.zip` |
+| 划动填充 | [slide-fill](stylos/slide-fill/) | `Stylos-Slide-Fill-x86-1.1.0.zip` |
 | 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
 | 多胶片画布与增量预载 | [多胶片画布](stylos/multi-cel/)、[后台加载胶片](stylos/cel-preload/) | `Stylos-Multi-Cel-x86-1.1.3.zip`、`Stylos-Cel-Preload-x86-1.0.0.zip` |
 | 独立按键翻页与普通胶片数字键 | [更好的透光台翻页](stylos/better-light-paging/) | `Stylos-Better-Light-Paging-x86-1.0.0.zip` |

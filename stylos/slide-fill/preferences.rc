@@ -1,0 +1,12 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "preferences.h"
+
+SlideFillPage DIALOGEX 0,0,260,65
+STYLE DS_CONTROL | DS_SETFONT | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+ CONTROL "覆盖其他颜色",OverwriteColors,"Button",BS_AUTOCHECKBOX|WS_TABSTOP,8,8,200,14
+ LTEXT "仅影响填色。同色起笔时，整笔只清除同色区域。", -1, 8, 28, 240, 14
+END
