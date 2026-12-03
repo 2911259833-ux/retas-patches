@@ -8,6 +8,7 @@ config-backup : on
 environment-backup : on
 modifier-manager : on
 brush-resize : on
+drag-zoom : on
 hold-rotate-eraser : on
 rotation-shortcuts : on
 hover-plane-picker : on

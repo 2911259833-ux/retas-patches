@@ -7,6 +7,7 @@
     "retas-devkit/NativeTile.S",
     "better-canvas/rotation-shortcuts/RotationCalls.S",
     "better-canvas/CanvasInput.c",
+    "better-canvas/CanvasTarget.c",
     "better-canvas/fast-navigation/Navigation.c",
     "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S"
   ],

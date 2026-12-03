@@ -16,7 +16,7 @@ static BYTE* image;
 static HWND frame;
 static const WCHAR regpath[] = L"Software\\RETAS\\StylosModifiers";
 static Profile live, draft;
-static BOOL hasBrush, hasRotate, editing, freshProfile;
+static BOOL hasBrush, hasRotate, hasDragZoom, editing, freshProfile;
 static DWORD editKey = 0x759;
 typedef BYTE*(__thiscall* Method)(BYTE*);
 typedef BYTE*(__thiscall* Lookup)(BYTE*, DWORD);
@@ -126,7 +126,8 @@ static DWORD WINAPI resolve(BYTE* view, UINT mask) {
     return ModNative;
   DWORD a = active_effect(&live, num(current_tool(), 0x10),
                           num(layer_of(view), 0x24), mask);
-  return (a == ModBrush && !hasBrush) || (a == ModRotate && !hasRotate)
+  return (a == ModBrush && !hasBrush) || (a == ModRotate && !hasRotate) ||
+                 (a == ModDragZoom && !hasDragZoom)
              ? ModNative
              : a;
 }
@@ -136,6 +137,8 @@ static DWORD WINAPI flags(void) {
 static void WINAPI available(DWORD a) {
   if (a == ModBrush)
     hasBrush = TRUE;
+  if (a == ModDragZoom)
+    hasDragZoom = TRUE;
   if (a != ModRotate)
     return;
   hasRotate = TRUE;
@@ -166,7 +169,7 @@ static const RetasModifiers service = {resolve, flags, selected, available,
 static BYTE* __fastcall canvas_tool(BYTE* m) {
   BYTE* view = active_view();
   DWORD a = resolve(view, physical());
-  if (a > ModAuxSpace && a != Hand && view && layer_of(view)) {
+  if (a > ModDragZoom && a != Hand && view && layer_of(view)) {
     BYTE* tool = ((Lookup)(image + 0x131e40))(m, a);
     if (tool && ((Eligible)ptr(ptr(tool, 0), 0x18))(tool, view))
       return tool;

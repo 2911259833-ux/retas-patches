@@ -3,6 +3,7 @@
   "package": "Stylos-Rotation-Shortcuts-x86.zip",
   "sources": [
     "better-canvas/CanvasInput.c",
+    "better-canvas/CanvasTarget.c",
     "better-canvas/input-plugin.c",
     "better-canvas/rotation-shortcuts/Rotation.c",
     "better-canvas/rotation-shortcuts/StylosShortcuts.c",

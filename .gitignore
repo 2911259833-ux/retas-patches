@@ -121,6 +121,10 @@
 !/better-canvas/fast-navigation/
 !/better-canvas/fast-navigation/README.md
 !/better-canvas/fast-navigation/plugin.json
+!/better-canvas/zoom/drag-zoom/
+!/better-canvas/zoom/drag-zoom/*.[ch]
+!/better-canvas/zoom/drag-zoom/preferences.rc
+!/better-canvas/zoom/drag-zoom/README.md
 !/better-canvas/zoom/mousewheel-zoom/
 !/better-canvas/zoom/mousewheel-zoom/*.c
 !/better-canvas/zoom/mousewheel-zoom/*.S

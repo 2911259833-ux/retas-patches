@@ -1,0 +1,13 @@
+{
+  "licenseFile": "../../../LICENSE",
+  "package": "Stylos-Drag-Zoom-x86.zip",
+  "resource": "better-canvas/zoom/drag-zoom/preferences.rc",
+  "sources": [
+    "better-canvas/zoom/drag-zoom/drag.c",
+    "better-canvas/zoom/drag-zoom/preferences.c",
+    "better-canvas/CanvasTarget.c",
+    "better-canvas/CanvasZoom.c",
+    "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S"
+  ],
+  "libraries": ["advapi32"]
+}

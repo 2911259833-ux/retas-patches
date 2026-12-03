@@ -45,6 +45,8 @@ extern unsigned char *canvas_image;
 extern BOOL (WINAPI *set_subclass)(HWND, CanvasSubclass, UINT_PTR, DWORD_PTR);
 extern BOOL (WINAPI *remove_subclass)(HWND, CanvasSubclass, UINT_PTR);
 extern CallSubclass call_subclass;
+BOOL matches_stylos(unsigned char *base);
+void zoom_at(unsigned char *view, POINT pointer, int desired);
 unsigned char *canvas_view(HWND canvas);
 BOOL canvas_is_active(HWND canvas);
 BOOL zoom_canvas(const MSG *message);

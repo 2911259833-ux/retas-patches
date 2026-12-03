@@ -8,9 +8,16 @@ int wmain(int argc, WCHAR** argv) {
   reset(&draft);
   assert(valid_profile(&draft, PROFILE_SIZE(&draft)));
   assert(uses_space(&draft));
+  assert(effect(&draft, Pen, VectorDraw, 9, 1) == ModDragZoom);
+  assert(valid_rule((Rule){0, 0, 3, ModDragZoom}));
+  assert(!valid_rule((Rule){0, 0, NumberRow + 3, ModDragZoom}));
+  live = draft;
+  live.rules[live.count++] = (Rule){0, 0, 9, ModNative};
+  assert(effect(&live, Pen, VectorDraw, 9, 1) == ModNative);
   live = draft;
   live.flags &= ~SpaceModifier;
   assert(effect(&live, Pen, VectorDraw, 10, 1) == ModNative);
+  assert(effect(&live, Pen, VectorDraw, 9, 1) == ModNative);
   assert(restore_mode(&draft, &live) && !uses_space(&draft));
   assert(find_rule(&draft, 0, 0, 10) >= 0);
   draft.flags |= SpaceModifier;

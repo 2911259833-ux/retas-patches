@@ -1,0 +1,16 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include <commctrl.h>
+#include "preferences.h"
+
+ZoomPage DIALOGEX 0,0,260,105
+STYLE DS_CONTROL | DS_SETFONT | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+ LTEXT "沿放大方向每拖动 1 像素，画布倍率乘以 Z。", -1, 8, 8, 244, 14
+ LTEXT "缩放参数 Z（1.001 至 1.05）", 105, 8, 31, 135, 14
+ EDITTEXT FactorEdit, 150, 28, 85, 15, ES_AUTOHSCROLL | WS_TABSTOP
+ CONTROL "", FactorSlider, "msctls_trackbar32", WS_TABSTOP | TBS_AUTOTICKS, 6, 52, 232, 27
+ CONTROL "反向拖动（向左放大）", ReverseDirection, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 82, 230, 14
+END

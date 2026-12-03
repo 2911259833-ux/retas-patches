@@ -98,6 +98,8 @@ static DWORD effect(const Profile* p, DWORD tool, DWORD layer, UINT mask,
   }
   if (tool || layer)
     return effect(p, 0, 0, mask, handMask);
+  if (mask == 9)  // Ctrl+Space when no scope supplies an explicit binding.
+    return ModDragZoom;
   if (mask == handMask)
     return Hand;
   return mask >= NumberRow ? ModNone : ModNative;
@@ -111,7 +113,7 @@ static BOOL valid_rule(Rule r) {
     return r.tool || r.layer;
   if (r.mask & NumberRow)
     return r.action == ModLights || r.action == ModNone;
-  if (r.action <= ModAuxSpace)
+  if (r.action <= ModDragZoom)
     return r.action != ModLights;
   for (int i = 0; i < 4; i++) {
     unsigned c = (r.action >> (8 * i)) & 255;

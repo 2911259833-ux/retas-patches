@@ -30,6 +30,7 @@
 | 用 Windows Ink 输入笔迹和笔压 | [Windows Ink 笔输入](windows-ink.md) |
 | 旋转视图，把预览器选中的多张图登记到透光台 | [旋转快捷键与预览器登记](rotation-shortcuts.md) |
 | 按住快捷键拖拽旋转画布，使用 Wacom 临时橡皮 | [按住旋转画布](../../better-canvas/hold-rotate-eraser/README.md) |
+| 按住 Ctrl+空格 横向拖动缩放画布 | [拖动缩放画布](../../better-canvas/zoom/drag-zoom/README.md) |
 | 以鼠标指针下的画面为中心缩放 | [滚轮缩放](mousewheel-zoom.md) |
 
 ## 安装和停用

@@ -51,6 +51,7 @@ static const Choice actions[] = {{ModNative, L"Stylos 原工具操作"},
                                  {ModNone, L"无操作"},
                                  {ModBrush, L"拖拽调整笔刷大小"},
                                  {ModRotate, L"快速旋转"},
+                                 {ModDragZoom, L"拖动缩放画布"},
                                  {ModAuxCtrl, L"原工具的 Ctrl 辅助操作"},
                                  {ModAuxShift, L"原工具的 Shift 辅助操作"},
                                  {ModAuxAlt, L"原工具的 Alt 辅助操作"},
@@ -93,6 +94,8 @@ static DWORD layer_scope(HWND d) {
 static const WCHAR* action_name(DWORD a) {
   if (a == ModBrush && !hasBrush)
     return L"拖拽调整笔刷大小（插件未启用）";
+  if (a == ModDragZoom && !hasDragZoom)
+    return L"拖动缩放画布（插件未启用）";
   if (a == ModRotate && !hasRotate)
     return L"快速旋转（插件未启用）";
   for (UINT i = 0; i < ARRAYSIZE(actions); i++)

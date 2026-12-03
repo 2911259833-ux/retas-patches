@@ -20,7 +20,8 @@ enum {
   ModAuxCtrl,
   ModAuxShift,
   ModAuxAlt,
-  ModAuxSpace
+  ModAuxSpace,
+  ModDragZoom
 };
 enum { BrushCenter = 1, BrushLeft = 2, BrushMagnify = 4 };
 typedef struct {

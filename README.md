@@ -75,7 +75,8 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 胶片切张与后台保存 | [async-save](stylos/async-save/) | `Stylos-Async-Save-x86-0.3.1.zip` |
 | 配置备份管理器 | [config-backup](stylos/config-backup/) | `Stylos-ConfigBackup-x86-1.0.1.zip` |
 | 备份插件启用状态 | [environment-backup](stylos/environment-backup/) | `Stylos-EnvironmentBackup-x86-1.0.1.zip` |
-| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.2.2.zip` |
+| 修饰键、临时工具和透光台前缀 | [modifier-manager](stylos/modifier-manager/) | `Stylos-Modifier-Manager-x86-1.3.0.zip` |
+| 拖动缩放画布 | [drag-zoom](better-canvas/zoom/drag-zoom/) | `Stylos-Drag-Zoom-x86-1.1.0.zip` |
 | 拖拽调整笔刷大小 | [brush-resize](stylos/brush-resize/) | `Stylos-Brush-Resize-x86-1.1.0.zip` |
 | 备份、导入或恢复快捷键 | [shortcut-backup](stylos/shortcut-backup/) | `Stylos-Shortcut-Backup-x86-1.1.1.zip` |
 | 分配单键标点 | [extended-shortcuts](stylos/extended-shortcuts/) | `Stylos-Extended-Shortcuts-x86-1.0.0.zip` |
