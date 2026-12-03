@@ -11,16 +11,19 @@ static BOOL preview_process(Job* job, const BYTE* geometry, DWORD size) {
   BYTE* final = NULL;
   WCHAR directory[MAX_PATH], temp[MAX_PATH];
   SIZE_T list_size = 0;
-  if (size < 10 || size > MAXDWORD - sizeof(PreviewInput))
+  SIZE_T header = preview_header(&job->settings);
+  if (size < 10 || size > MAXDWORD - header)
     goto done;
   map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
-                           size + sizeof(PreviewInput), NULL);
+                           size + header, NULL);
   if (!map || !(view = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0)))
     goto done;
   PreviewInput input = job->settings;
   input.size = size;
   memcpy(view, &input, sizeof(input));
-  memcpy((BYTE*)view + sizeof(input), geometry, size);
+  if (input.protocol == ReferenceProtocol)
+    memcpy((BYTE*)view + sizeof(input), &job->reference_layers, sizeof(DWORD));
+  memcpy((BYTE*)view + header, geometry, size);
   UnmapViewOfFile(view);
   view = NULL;
   if (!DuplicateHandle(GetCurrentProcess(), map, GetCurrentProcess(), &shared,
@@ -67,18 +70,23 @@ static BOOL preview_process(Job* job, const BYTE* geometry, DWORD size) {
   DWORD preview_size = _byteswap_ulong(network_length);
   if (!preview_size || preview_size > INT_MAX - size)
     goto done;
-  final = HeapAlloc(GetProcessHeap(), 0, size + preview_size);
-  if (!final || !transfer(reader, final + 10, preview_size, FALSE))
+  BOOL reference = job->settings.protocol == ReferenceProtocol;
+  final = HeapAlloc(GetProcessHeap(), 0,
+                    reference ? preview_size : size + preview_size);
+  if (!final ||
+      !transfer(reader, reference ? final : final + 10, preview_size, FALSE))
     goto done;
   DWORD status;
   if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 ||
       !GetExitCodeProcess(process.hProcess, &status) || status)
     goto done;
-  memcpy(final, geometry, 6);
-  memcpy(final + 6, &network_length, 4);
-  memcpy(final + 10 + preview_size, geometry + 10, size - 10);
+  if (!reference) {
+    memcpy(final, geometry, 6);
+    memcpy(final + 6, &network_length, 4);
+    memcpy(final + 10 + preview_size, geometry + 10, size - 10);
+  }
   job->bytes = final;
-  job->length = size + preview_size;
+  job->length = reference ? preview_size : size + preview_size;
   final = NULL;
   ok = TRUE;
 done:

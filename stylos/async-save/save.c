@@ -10,6 +10,7 @@
 #include "retas-devkit/background_tasks.h"
 #include "retas-devkit/motion_preview.h"
 #include "retas-devkit/plugin.h"
+#include "retas-devkit/reference_render.h"
 #include "stylos/async-save/preview_ipc.h"
 
 #define CELCALL __attribute__((thiscall))
@@ -59,7 +60,7 @@ typedef struct Job {
   DWORD ticket, length, footprint, capture_us, preview_us;
   BOOL missing_preview, cache_hit, cache_eligible;
   BYTE* geometry;
-  DWORD geometry_size;
+  DWORD geometry_size, reference_layers;
   PreviewInput settings;
   LONG refs;
   BYTE* bytes;
@@ -391,6 +392,25 @@ static int CELCALL save_if_modified(void* doc, void* file) {
     return TRUE;
   return native_cel_save(doc, file);
 }
+static void snapshot_settings(PreviewInput* settings) {
+  BYTE* app = *(BYTE**)(host_base + 0x7095c8);
+  BYTE* prefs = *(BYTE**)(app + 0x7c);
+
+  settings->vm_mib = 64;
+  settings->compression = *(int*)(prefs + 0x4c);
+  settings->compatible = *(int*)(prefs + 0xa4);
+  memcpy(settings->render_flags, prefs + 0x80, sizeof(settings->render_flags));
+  memcpy(settings->render_colors, prefs + 0x128,
+         sizeof(settings->render_colors));
+  typedef BYTE*(CELCALL * FindPalette)(void*, DWORD);
+  BYTE* palette = ((FindPalette)(host_base + 0x20eb0))(app, 0x4c415950);
+  settings->plane_mode = palette ? *(int*)(palette + 0x1dc) : 0;
+  memcpy(settings->drawing, *(BYTE**)(app + 0x78) + 4,
+         sizeof(settings->drawing));
+  __asm__ volatile("fnstcw %0" : "=m"(settings->fp_control));
+  settings->mxcsr = _mm_getcsr();
+}
+#include "reference_render.inc"
 static int CELCALL save_doc(void* doc, void* file) {
   if (*(void***)doc != cel || GetCurrentThreadId() != ui_thread)
     return original_save(doc, file);
@@ -407,23 +427,8 @@ static int CELCALL save_doc(void* doc, void* file) {
     if (job) {
       job->refs = 1;
       wcscpy(job->path, path);
-      BYTE* app = *(BYTE**)(host_base + 0x7095c8);
-      BYTE* prefs = *(BYTE**)(app + 0x7c);
+      snapshot_settings(&job->settings);
       job->settings.protocol = SaveProtocol;
-      job->settings.vm_mib = 64;
-      job->settings.compression = *(int*)(prefs + 0x4c);
-      job->settings.compatible = *(int*)(prefs + 0xa4);
-      memcpy(job->settings.render_flags, prefs + 0x80,
-             sizeof(job->settings.render_flags));
-      memcpy(job->settings.render_colors, prefs + 0x128,
-             sizeof(job->settings.render_colors));
-      typedef BYTE*(CELCALL * FindPalette)(void*, DWORD);
-      BYTE* palette = ((FindPalette)(host_base + 0x20eb0))(app, 0x4c415950);
-      job->settings.plane_mode = palette ? *(int*)(palette + 0x1dc) : 0;
-      memcpy(job->settings.drawing, *(BYTE**)(app + 0x78) + 4,
-             sizeof(job->settings.drawing));
-      __asm__ volatile("fnstcw %0" : "=m"(job->settings.fp_control));
-      job->settings.mxcsr = _mm_getcsr();
       BOOL captured=capture_image(job,doc);
       job->footprint=max(1u,job->geometry_size);
       job->capture_us = elapsed_us(start);
@@ -732,6 +737,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
     HANDLE thread = CreateThread(NULL, 0, writer, NULL, 0, NULL);
     if (thread) {
       CloseHandle(thread);
+      host->provide(RETAS_REFERENCE_RENDER, (void*)&reference_render);
       RetasWhenOptionalReady when = host->service(RETAS_OPTIONAL_DEPENDENCY);
       if (when)
         when(L"cel-cache", link_motion_cache);

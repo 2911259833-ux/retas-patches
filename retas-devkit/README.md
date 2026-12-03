@@ -54,6 +54,8 @@ DLL 通过未修饰导出名 `RetasPluginInit` 提供 x86 stdcall 入口。宿�
 
 多胶片画布在 UI 线程提供 `retas.cel-canvas.v1`。会话 ID 与装入票号共同标识目标；移除再加入的胶片收到新票号。工作线程在 UI 线程提交结果，由所属画布接管资源。画布数量、选择、源胶片和内存告警分别按画布维护。[画布服务](cel_canvas.h)
 
+后台保存胶片 0.3.2 起提供 `retas.reference-render.v1`。在 UI 线程用 `begin` 请求已保存胶片的透光台图像，以 `poll` 查询结果，用 `release` 释放请求。若无法启动任务，或任务完成时没有返回图像，调用方可继续使用原生加载流程。[透光台图像接口](reference_render.h)
+
 后台曝光缓存 1.1.0 起提供 `retas.exposure-sheet.v1`。插件在 Stylos UI 线程调用它，取得当前已保存摄影表的路径副本。尚未打开摄影表或律表有未保存修改时，函数返回 `FALSE`。[摄影表接口](exposure_sheet.h)
 
 ## 声明地址与所有权
