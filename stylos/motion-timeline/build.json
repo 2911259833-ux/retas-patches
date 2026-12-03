@@ -1,0 +1,11 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Motion-Timeline-x86.zip",
+  "sources": [
+    "stylos/motion-timeline/timeline.c",
+    "stylos/motion-timeline/native_frames.S",
+    "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S"
+  ],
+  "resource": "stylos/motion-timeline/preferences.rc",
+  "libraries": ["advapi32","comdlg32"]
+}
