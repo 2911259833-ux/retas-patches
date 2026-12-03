@@ -101,7 +101,7 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |
 | Ridiculous Inbetweener（神经病中割） | [ridiculous-inbetweener](stylos/ridiculous-inbetweener/) | `Ridiculous-Inbetweener-x86-1.0.0.zip` |
 
-**环境设置 → 插件** 保留原有插件分类。启用相应组件后，可在相应子项调整画布显示、快速导航、中割对位和动检预渲染。
+使用管理器 0.6.3 时，在 Stylos 2.6.0 的 **环境设置 → 插件** 选项卡中滚动选择需要配置的组件。原版插件目录可在 **环境 → 原版插件** 中设置。
 
 ## 许可证 / License / ライセンス
 
