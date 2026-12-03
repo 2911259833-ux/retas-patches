@@ -219,7 +219,7 @@ static BOOL restore(void) {
     BYTE* v = *(BYTE**)(win + 0xa0);
     pose(v, peek.zoom, peek.angle, peek.flip_x, peek.flip_y);
     anchor(v, paper_center(doc), peek.center);
-    bind_group(v, *(BYTE**)(win + 0xb0));
+    bind_group(v, current_set(info.window));
   }
   api->inspect(info.id, FALSE);
   clear_peek();
@@ -444,6 +444,22 @@ static void CALLBACK release_key(HWND w, UINT msg, UINT_PTR timer, DWORD time) {
     restore();
   }
 }
+static BOOL WINAPI select_page(DWORD id, int ordinal) {
+  RetasCanvasInfo active;
+  if (!page_canvas || page_canvas != id || api->active(&active) != id ||
+      ordinal < 0)
+    return FALSE;
+  BYTE* set = current_set(active.window);
+  int count = peek.owner.id ? peek.count : (set ? *(int*)(set + 0x34) : 0);
+  if (ordinal <= count) {
+    queued_canvas = id;
+    queued_key = '1' + ordinal;
+    queued_page = TRUE;
+    release_requested = FALSE;
+    activate_queued();
+  }
+  return TRUE;
+}
 // Stylos accelerators and the optional modifier manager can consume Alt+digits
 // before the view sees WM_KEYDOWN. Take ownership of the whole held chord.
 static LRESULT CALLBACK inspection_keys(int code, WPARAM remove, LPARAM lp) {
@@ -589,6 +605,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                           GetCurrentThreadId())) {
       ui_thread = GetCurrentThreadId();
       h->provide(RETAS_LIGHT_PAGING, (void*)&paging);
+      h->provide(RETAS_SELECT_LIGHT_PAGE, (void*)select_page);
       h->provide(RETAS_INSPECTION_MODIFIERS, (void*)tool_mask);
       return TRUE;
     }

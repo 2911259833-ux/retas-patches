@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "better-light-paging",
   "name": "更好的透光台翻页",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "module": "module.dll",
   "order": 27,
   "settings": "更好的透光台翻页",
@@ -12,7 +12,7 @@
       "id": "light-table-edit",
       "ranges": [
         {
-          "minimum": "1.1.0"
+          "minimum": "1.1.2"
         }
       ]
     }

@@ -670,14 +670,15 @@ static void hide_picker(int index) {
 }
 
 static void commit_plane(void) {
-  if (waiting_plane < 0 || modifiers())
+  if (waiting_plane < 0)
     return;
   if (valid_context() && tool_mode(canvas) == picker_mode) {
-    UINT key = '1' + waiting_plane;
-    LPARAM data =
-        1 | (MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16) | ReplayMarker;
-    if (PostMessageW(focus_at_press, WM_KEYDOWN, key, data) &&
-        PostMessageW(focus_at_press, WM_KEYUP, key, data | 0xc0000000UL)) {
+    // The canvas dispatches unmodified swatch indices through this method.
+    // It applies both trace-plane and shadow-fill selection and notifies views.
+    typedef int(__thiscall * SelectSwatch)(BYTE*, UINT);
+    BYTE* view = canvas_view(canvas);
+    if (view &&
+        ((SelectSwatch)(host_image + 0x65580))(view, '1' + waiting_plane)) {
       selected_canvas = canvas;
       selected = waiting_plane;
     }
