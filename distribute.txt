@@ -29,6 +29,8 @@ better-light-paging : on
 cel-cache : on
 exposure-cache : on
 motion-check : on
+motion-timeline : on
+motion-export : on
 mousewheel-zoom : on
 
 crossover-pressure : off

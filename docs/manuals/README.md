@@ -18,6 +18,8 @@
 | 同步透光台胶片，在检视时直接编辑 | [透光台联动](../../stylos/canvas-light-table/README.md)、[翻页编辑](../../stylos/light-table-edit/README.md)、[更好的透光台翻页](../../stylos/better-light-paging/README.md) |
 | 查看后台任务、取消预载或设置缓存额度 | [后台任务](../../stylos/background-tasks/README.md) |
 | 为摄影表播放提前准备画面 | [运动检查与后台预渲染](motion-check.md) |
+| 拖动动检区间、切换原画与动画轨道、在画布上播放 | [更好的动检播放](../../stylos/motion-timeline/README.md) |
+| 按律表在后台导出 MP4、AVI 或 MKV | [导出动检预览视频](../../stylos/motion-export/README.md) |
 | 保存后继续画当前胶片或切换赛璐珞 | [后台保存胶片](../../stylos/async-save/README.md) |
 | 连续旋转或缩放时使用快速预览 | [快速导航](../../better-canvas/fast-navigation/README.md) |
 | 沿屏幕轴翻转已旋转的画布 | [画布翻转](../../better-canvas/canvas-flip/README.md) |

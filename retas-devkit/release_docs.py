@@ -155,5 +155,10 @@ def publish_documents(directory, *, overview, manuals=()):
             readme.append(f"| {component.name} | [{filename}]({quote(filename)}) | {manual} |")
         readme += ["", "各组件的许可证见其 ZIP 根目录的 LICENSE。"
                    "[项目许可证](LICENSE) · [贡献者](CONTRIBUTORS.md) · [贡献指南](CONTRIBUTING.md)"]
+        if "motion-export" in items:
+            package = quote(items["motion-export"].package.name)
+            readme += ["", "导出动检预览视频使用 [FFmpeg](https://ffmpeg.org/)，遵循 "
+                       "[LGPL 2.1 或更高版本](https://ffmpeg.org/legal.html)。"
+                       f"[下载对应源码、许可证和构建脚本（随插件 ZIP）]({package})。"]
         if directory != ROOT:
             write_archive(directory / "README.md", ("\n".join(readme) + "\n").encode())

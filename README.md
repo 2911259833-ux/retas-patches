@@ -23,7 +23,9 @@ Stylos 插件管理器支持 RETAS STUDIO Stylos 2.6.0（Windows x86），也能
 | [better-canvas](better-canvas/) 与 [stylos](stylos/) | 各插件的源码、清单和构建配置 |
 | [tools/build_plugins.py](tools/build_plugins.py) | 构建本仓库维护的插件；第三方作者可直接使用 DevKit |
 
-Windows 构建需要 Python 3、pefile、LIEF、Zig 0.13、x86 TCC 和 .NET Framework 4.x。管理器只需要两个原始基线 `chs/base.exe`、`chs-laa/base.exe`，独立于插件构建。生成动检、高 DPI 和中割组件还需要按 `<变体>/<阶段>.exe` 放置的参考镜像。动检的 64 位渲染器另需 x64 C++23 工具链和 CMake 3.25 以上。默认按组件归档。插件 ZIP 写入 `packages/<插件 ID>/<plugin.json 中的版本>/`，管理器和 SDK 分别写入 `packages/plugin-manager/<版本>/` 和 `packages/retas-devkit/<版本>/`。
+Windows 构建需要 Python 3、pefile、LIEF、Zig 0.13、x86 TCC 和 .NET Framework 4.x。管理器只需要两个原始基线 `chs/base.exe`、`chs-laa/base.exe`，独立于插件构建。生成动检、高 DPI 和中割组件还需要按 `<变体>/<阶段>.exe` 放置的参考镜像。动检的 64 位渲染器另需 x64 C++23 工具链和 CMake 3.25 以上。构建视频导出组件时，还需 MSYS2 和 x64 MinGW-w64 来生成 FFmpeg 共享库。[视频导出构建说明](stylos/motion-export/README.md)
+
+默认按组件归档。插件 ZIP 写入 `packages/<插件 ID>/<plugin.json 中的版本>/`，管理器和 SDK 分别写入 `packages/plugin-manager/<版本>/` 和 `packages/retas-devkit/<版本>/`。
 
 ```powershell
 cmake -S . -B build -DSTYLOS_HOST_DIR=D:/refs
@@ -88,9 +90,11 @@ CMake 的聚合目标 `packages` 同样接受配置选项，例如 `cmake -S . -
 | 中割对位 | [rotation-scale-inbetween](stylos/rotation-scale-inbetween/) | `Stylos-Inbetween-x86-0.2.1.zip` |
 | 多胶片画布与增量预载 | [多胶片画布](stylos/multi-cel/)、[后台加载胶片](stylos/cel-preload/) | `Stylos-Multi-Cel-x86-1.1.3.zip`、`Stylos-Cel-Preload-x86-1.0.0.zip` |
 | 独立按键翻页与普通胶片数字键 | [更好的透光台翻页](stylos/better-light-paging/) | `Stylos-Better-Light-Paging-x86-1.0.0.zip` |
-| 胶片及曝光缓存 | [胶片缓存](stylos/cel-cache/)、[曝光缓存](stylos/exposure-cache/) | `Stylos-Cel-Cache-x86-1.0.0.zip`、`Stylos-Exposure-Cache-x86-1.0.0.zip` |
+| 胶片及曝光缓存 | [胶片缓存](stylos/cel-cache/)、[曝光缓存](stylos/exposure-cache/) | `Stylos-Cel-Cache-x86-1.1.2.zip`、`Stylos-Exposure-Cache-x86-1.1.0.zip` |
 | 透光台导航、同步与检视编辑 | [前后张](stylos/cel-navigation/)、[组同步](stylos/canvas-light-table/)、[翻页编辑](stylos/light-table-edit/) | `Stylos-Cel-Navigation-x86-1.0.1.zip`、`Stylos-Canvas-Light-Table-x86-1.1.1.zip`、`Stylos-Light-Table-Edit-x86-1.1.0.zip` |
 | 摄影表动画检查 | [motion-check](stylos/motion-check/) | `Stylos-Motion-Check-x86-0.5.0.zip` |
+| 动检时间轴、轨道勾选和画布播放 | [更好的动检播放](stylos/motion-timeline/) | `Stylos-Motion-Timeline-x86-1.2.1.zip` |
+| 在后台按律表导出 MP4、AVI、MKV | [导出动检预览视频及 FFmpeg 许可](stylos/motion-export/) | `Stylos-Motion-Export-x86-1.1.1.zip`（含 FFmpeg 对应源码） |
 | 原生绘王/Wacom 坐标修正 | [tablet-native](stylos/tablet-native/) | `Stylos-Native-Tablet-x86-0.2.0.zip` |
 | Windows Ink 笔输入 | [windows-ink](stylos/windows-ink/) | `Stylos-Windows-Ink-x86-0.2.0.zip` |
 | 高 DPI 界面 | [high-dpi](stylos/high-dpi/) | `Stylos-High-DPI-x86-0.2.0.zip` |
