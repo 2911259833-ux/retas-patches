@@ -18,6 +18,7 @@ internal sealed class ManagerWindow:Form {
     readonly Button startStylos=new Button(),closeStylos=new Button();
     readonly Button backupKeys=new Button();
     PluginFilter filter=new PluginFilter();
+    DependencyIndex dependencies;
     readonly Button clearFilter=new Button();
     readonly Label filterCount=new Label{AutoSize=true,Margin=new Padding(6,7,0,0)};
     bool waiting,bridgeUpdate;
@@ -71,15 +72,23 @@ internal sealed class ManagerWindow:Form {
         Button(filters,clearFilter,"清除筛选",delegate{filter=new PluginFilter();RefreshRows();});
         filters.Controls.Add(filterCount);
         list.Columns.Add("插件",236);list.Columns.Add("版本",80);list.Columns.Add("状态",75);list.Columns.Add("待应用",93);
-        list.Columns.Add("标签",165);list.Columns.Add("作者",151);
+        list.Columns.Add("依赖于",190);list.Columns.Add("标签",130);list.Columns.Add("作者",95);
         root.Controls.Add(list,0,2);
         var rowMenu=new ContextMenuStrip();
-        rowMenu.Items.Add("备份此插件…",null,(s,a)=>Guard(delegate{
+        var dependents=rowMenu.Items.Add("筛选依赖此插件的插件（含本体）",null,(s,a)=>{
+            var p=Selected();if(p==null)return;
+            filter=new PluginFilter{parent=p.id};RefreshRows();
+        });
+        var backupPlugin=rowMenu.Items.Add("备份此插件…",null,(s,a)=>Guard(delegate{
             RequireSaved();var p=Selected();
             using(var f=new SaveFileDialog{Filter="插件备份|*.zip",FileName="Stylos-"+p.id+"-Backup.zip"})
                 if(f.ShowDialog(this)==DialogResult.OK)engine.BackupPlugin(f.FileName,p.id);
         }));
-        rowMenu.Opening+=(s,a)=>{var p=Selected();a.Cancel=p==null || !saved.plugins.ContainsKey(p.id);};
+        rowMenu.Opening+=(s,a)=>{
+            var p=Selected();a.Cancel=p==null;
+            dependents.Enabled=p!=null && dependencies.HasChildren(p.id);
+            backupPlugin.Enabled=p!=null && saved.plugins.ContainsKey(p.id);
+        };
         list.ContextMenuStrip=rowMenu;
         var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};root.Controls.Add(bar,0,3);
         var add=new Button();Button(bar,add,"从安装包安装…",delegate{
@@ -182,16 +191,19 @@ internal sealed class ManagerWindow:Form {
     void RefreshRows(){
         var selected=Selected();list.BeginUpdate();list.Items.Clear();list.ShowItemToolTips=true;
         var catalog=Catalog();
-        foreach(var p in catalog.Where(filter.Matches)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
+        dependencies=new DependencyIndex(catalog);
+        foreach(var p in filter.Rows(catalog,dependencies)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
             item.SubItems.Add(draft.Label(p)!=saved.Label(p) && draft.plugins.ContainsKey(p.id) ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);
+            string required=dependencies.Describe(p);item.SubItems.Add(required);
+            if(required.Length!=0)item.ToolTipText="依赖于："+required;
             item.SubItems.Add(String.Join("、",p.tags??new string[0]));item.SubItems.Add(String.Join("、",p.authors??new string[0]));
             if(p.optionalRequires!=null && p.optionalRequires.Length!=0){
                 var matched=new HashSet<string>(Dependencies.AvailableOptional(p,draft).Select(dep=>dep.id));
-                item.ToolTipText="当前选择的可选依赖："+String.Join("、",p.optionalRequires.Select(dep=>
+                item.ToolTipText+=Environment.NewLine+"当前选择的可选依赖："+String.Join("、",p.optionalRequires.Select(dep=>
                     dep.id+(matched.Contains(dep.id)?"（版本匹配且已启用）":"（未匹配）")));
             }
             list.Items.Add(item);if(selected!=null && selected.id==p.id)item.Selected=true;}
-        clearFilter.Enabled=filter.Active;filterCount.Text=filter.Active?"显示 "+list.Items.Count+" / "+catalog.Length+" 个插件":"";
+        clearFilter.Enabled=filter.Active;filterCount.Text=filter.Active?(filter.parent==null?"":"依赖于 "+dependencies.Name(filter.parent)+"（含本体）　")+"显示 "+list.Items.Count+" / "+catalog.Length+" 个插件":"";
         list.EndUpdate();UpdateActions();
     }
     void UpdateActions(){
