@@ -8,7 +8,7 @@ from pack import archive, versioned_name
 from release_output import add_output_options, output_directory, write_archive
 from release_docs import publish_documents
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
@@ -16,7 +16,7 @@ if __name__=="__main__":
     args=cli.parse_args()
     sdk=Path(__file__).resolve().parent
     files={name:(sdk/name).read_bytes() for name in
-           ("plugin.h","background_tasks.h","motion_preview.h","cel_canvas.h","config_backup.h","modifiers.h","retas.h","module.def","pack.py","delta.py","PatchMap.cs","ShortcutBinding.cs","ImageIdentity.cs","image_catalog.py","host260.json","entries.json","retas_client.py","README.md")}
+           ("plugin.h","background_tasks.h","motion_preview.h","exposure_sheet.h","cel_canvas.h","config_backup.h","modifiers.h","retas.h","module.def","pack.py","delta.py","PatchMap.cs","ShortcutBinding.cs","ImageIdentity.cs","image_catalog.py","host260.json","entries.json","retas_client.py","README.md")}
     for p in (sdk/"examples").rglob("*"):
         if p.is_file() and (p.suffix in (".c",".json") or p.name=="contributor"):
             files[p.relative_to(sdk).as_posix()]=p.read_bytes()

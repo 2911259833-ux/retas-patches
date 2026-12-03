@@ -1,4 +1,5 @@
 #include "../../retas-devkit/background_tasks.h"
+#include "../../retas-devkit/exposure_sheet.h"
 #include "../../retas-devkit/motion_preview.h"
 #include "../../retas-devkit/plugin.h"
 
@@ -7,6 +8,42 @@ typedef void(__cdecl* OpenSheet)(void*);
 typedef void(__cdecl* BindTasks)(const RetasBackgroundTasks*);
 static OpenDocument open_document;
 static OpenSheet open_sheet;
+
+static BYTE* score_document(void) {
+  BYTE* base = (BYTE*)GetModuleHandleW(NULL);
+  BYTE* app = *(BYTE**)(base + 0x7095c8);
+  if (!app)
+    return NULL;
+  BYTE* window = ((BYTE * (__attribute__((thiscall))*)(void*, DWORD, int))(
+      *(void***)app)[0x38 / 4])(app, 0x53434f52, 0);
+  if (!window)
+    return NULL;
+  BYTE* doc = ((BYTE * (__attribute__((thiscall))*)(void*))(
+      *(void***)window)[0xa0 / 4])(window);
+  return doc && *(BYTE**)doc == base + 0x5dc9cc ? doc : NULL;
+}
+
+static BOOL WINAPI saved_sheet(WCHAR path[MAX_PATH]) {
+  BYTE* doc = score_document();
+  if (!doc) {
+    SetLastError(ERROR_NOT_FOUND);
+    return FALSE;
+  }
+  typedef void(__attribute__((thiscall)) * PathText)(void*, char*);
+  PathText text = (PathText)GetProcAddress(
+      GetModuleHandleW(L"rcwCmn.dll"), "?GetNativePath@RCFilePath@@QBEXQAD@Z");
+  if (!text || *(int*)(doc + 0x20) > 0) {
+    SetLastError(ERROR_NOT_READY);
+    return FALSE;
+  }
+  char raw[8192] = {0};
+  text(doc + 16, raw);
+  if (raw[0] && MultiByteToWideChar(CP_ACP, 0, raw, -1, path, MAX_PATH) > 0 &&
+      GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+    return TRUE;
+  SetLastError(ERROR_NOT_READY);
+  return FALSE;
+}
 
 // The playback image reports this event itself. With only the cache installed,
 // observe the same successful score-document open on its owning thread.
@@ -42,7 +79,9 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   }
   BindTasks bind = (BindTasks)GetProcAddress(engine, "BindBackgroundTasks");
   open_sheet = (OpenSheet)GetProcAddress(engine, "OpenSheet");
-  if (!bind || !open_sheet || !reg(L"exposure-cache", L"后台曝光缓存")) {
+  if (!bind || !open_sheet ||
+      !host->provide(RETAS_EXPOSURE_SHEET, (void*)saved_sheet) ||
+      !reg(L"exposure-cache", L"后台曝光缓存")) {
     return FALSE;
   }
   if (!linked) {
@@ -59,18 +98,9 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   }
   bind(tasks);
   if (!linked) {
-    BYTE* app = *(BYTE**)(base + 0x7095c8);
-    if (app) {
-      BYTE* window = ((BYTE * (__attribute__((thiscall))*)(void*, DWORD, int))(
-          *(void***)app)[0x38 / 4])(app, 0x53434f52, 0);
-      if (window) {
-        void* doc = ((void*(__attribute__((thiscall))*)(void*))(
-            *(void***)window)[0xa0 / 4])(window);
-        if (doc && *(BYTE**)doc == base + 0x5dc9cc) {
-          open_sheet(doc);
-        }
-      }
-    }
+    BYTE* doc = score_document();
+    if (doc)
+      open_sheet(doc);
   }
   return TRUE;
 }
