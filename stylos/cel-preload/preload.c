@@ -41,7 +41,9 @@ static Config config;
 static DWORD settings_generation = 1;
 static Watch* watched;
 static Batch* batches;
-static BOOL WINAPI loading(void){return batches!=NULL;}
+static BOOL WINAPI loading(void) {
+  return batches != NULL;
+}
 enum { Deliver = WM_APP + 41, Complete, MemoryWarning };
 typedef struct {
   Batch* batch;
@@ -53,13 +55,18 @@ typedef struct {
 } Delivery;
 static RetasCelLoaded listeners[16];
 static unsigned listener_count;
-static BOOL WINAPI subscribe_loaded(RetasCelLoaded fn){
-  if(!fn||listener_count==ARRAYSIZE(listeners))return FALSE;
-  for(unsigned i=0;i<listener_count;++i)if(listeners[i]==fn)return TRUE;
-  listeners[listener_count++]=fn;return TRUE;
+static BOOL WINAPI subscribe_loaded(RetasCelLoaded fn) {
+  if (!fn || listener_count == ARRAYSIZE(listeners))
+    return FALSE;
+  for (unsigned i = 0; i < listener_count; ++i)
+    if (listeners[i] == fn)
+      return TRUE;
+  listeners[listener_count++] = fn;
+  return TRUE;
 }
-static void notify_loaded(const WCHAR* path,HANDLE file){
-  for(unsigned i=0;i<listener_count;++i)listeners[i](path,file);
+static void notify_loaded(const WCHAR* path, HANDLE file) {
+  for (unsigned i = 0; i < listener_count; ++i)
+    listeners[i](path, file);
 }
 static Watch* observer(DWORD id) {
   for (Watch* w = watched; w; w = w->next) {
@@ -148,8 +155,10 @@ static LRESULT CALLBACK deliver(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return CelBusy;
       d->item->cookie = preload_reference(d->batch->canvas, d->item->path);
     }
-    RetasCelAdmission state=api->accept(d->batch->canvas,d->item->cookie,d->file,d->size,d->thumbnail);
-    if(state==CelAccepted)notify_loaded(d->item->path,d->stream);
+    RetasCelAdmission state = api->accept(d->batch->canvas, d->item->cookie,
+                                          d->file, d->size, d->thumbnail);
+    if (state == CelAccepted)
+      notify_loaded(d->item->path, d->stream);
     return state;
   }
   if (m == Complete) {
@@ -402,8 +411,9 @@ static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
   if (!state) {
     return;
   }
-  if(_wcsicmp(state->announced,info.active)){
-    wcscpy(state->announced,info.active);notify_loaded(info.active,NULL);
+  if (_wcsicmp(state->announced, info.active)) {
+    wcscpy(state->announced, info.active);
+    notify_loaded(info.active, NULL);
   }
   if (state->settings != settings_generation) {
     state->warned = FALSE;
@@ -536,8 +546,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   if (when) {
     when(L"cel-cache", link_cache);
   }
-  if(!h->provide(RETAS_CEL_LOADING,(void*)loading))return FALSE;
-  if(!h->provide(RETAS_CEL_LOADED,(void*)subscribe_loaded))return FALSE;
+  if (!h->provide(RETAS_CEL_LOADING, (void*)loading))
+    return FALSE;
+  if (!h->provide(RETAS_CEL_LOADED, (void*)subscribe_loaded))
+    return FALSE;
   h->provide(RETAS_LOAD_REFERENCE_NEIGHBORS, (void*)load_neighbors);
   p->create_page = settings;
   p->accept_page = accept_page;

@@ -21,10 +21,15 @@ internal sealed class State {
     public bool hostChecksum;
     public uint? recordedChecksum;
     public Dictionary<string,string[]> executableBlocks;
+    public string layoutInputs;
+    public string[] layoutWorkers;
 }
 internal sealed class Change {public string key,prior,next;}
+internal sealed class SelectionChangedException:IOException {
+    internal SelectionChangedException():base("其他操作已改变插件状态。请刷新后重新选择。"){}
+}
 internal sealed partial class Engine {
-    internal const string Version="0.6.3";
+    internal const string Version="0.7.0";
     const string BridgeName="StylosCanvasFilter.dll", ExeName="Stylos.exe";
     internal const string Legacy258="73906da16050ced70d7bbc38ce7dcbc7b92cd193888c57ddff34b6162b517b5e";
     const string StateName=".stylos-plugins/installed-v2.json";
@@ -136,7 +141,7 @@ internal sealed partial class Engine {
     internal void Recover(){if(File.Exists(Journal))using(var guard=Lock()){
         if(Running())throw new IOException("请退出 Stylos 后恢复未完成的事务。");Restore();}}
     static byte[] Encode(object x){return Encoding.UTF8.GetBytes(Json.Serialize(x));}
-    void CommitFiles(Dictionary<string,byte[]> desired,Dictionary<string,string> verified=null){
+    void CommitFiles(Dictionary<string,byte[]> desired,Dictionary<string,string> verified=null,State oldState=null,Dictionary<string,string> desiredHashes=null){
         var changes=new List<Change>();
         foreach(var kv in desired){
             if(kv.Value==null)continue;
@@ -152,9 +157,12 @@ internal sealed partial class Engine {
         }
         foreach(var kv in desired){
             string file=Resolve(kv.Key);byte[] old=Bytes(file);
-            string prior=Hash(old),next=Hash(kv.Value),expected;
-            if(verified!=null && verified.TryGetValue(kv.Key,out expected) && prior!=expected)
+            string prior=Hash(old),next,expected;
+            if(desiredHashes==null || !desiredHashes.TryGetValue(kv.Key,out next))next=Hash(kv.Value);
+            if(verified!=null && verified.TryGetValue(kv.Key,out expected) && prior!=expected){
+                if(oldState!=null && oldState.managed.ContainsKey(kv.Key))VerifyBytes(oldState,kv.Key,expected,old,prior);
                 throw new IOException("准备事务期间文件已变化："+kv.Key);
+            }
             if(prior==next)continue;
             if(old!=null){
                 string bak=Saved(prior);if(!File.Exists(bak))Atomic(bak,old);
@@ -162,6 +170,7 @@ internal sealed partial class Engine {
             }
             changes.Add(new Change{key=kv.Key,prior=prior,next=next});
         }
+        if(changes.Count==0)return;
         Atomic(Journal,Encode(changes));
         try{
             foreach(var c in changes){
@@ -174,9 +183,11 @@ internal sealed partial class Engine {
         }catch{Restore();throw;}
     }
     State Current(){
-        string path=Resolve(StateName);
-        if(File.Exists(path)){
-            var s=Json.Deserialize<State>(File.ReadAllText(path));
+        return Current(Bytes(Resolve(StateName)));
+    }
+    State Current(byte[] snapshot){
+        if(snapshot!=null){
+            var s=Json.Deserialize<State>(Encoding.UTF8.GetString(snapshot).TrimStart('\uFEFF'));
             if(s.schema!=2 || !DigestName(s.basis))throw new IOException("安装状态无效。");
             return s;
         }
@@ -186,7 +197,8 @@ internal sealed partial class Engine {
         return new State{basis=basis};
     }
     public Selection Read(){
-        var state=Current();var s=new Selection{revision=Digest(Resolve(StateName))};
+        var snapshot=Bytes(Resolve(StateName));
+        var state=Current(snapshot);var s=new Selection{revision=Hash(snapshot)};
         foreach(var row in state.plugins){
             var p=Packages.Open(File.ReadAllBytes(Resolve(PackageKey(row.hash))));
             if(p.hash!=row.hash || p.id!=row.id)throw new InvalidDataException("已安装包校验失败："+row.id);
@@ -224,6 +236,11 @@ internal sealed partial class Engine {
     void VerifyFile(State state,string name,string expected){
         byte[] data=Bytes(Resolve(name));VerifyBytes(state,name,expected,data,Hash(data));
     }
+    byte[] VerifiedContents(State state,string name){
+        var data=Bytes(Resolve(name));
+        VerifyBytes(state,name,state.managed[name],data,Hash(data));
+        return data;
+    }
     static void VerifyBytes(State state,string name,string expected,byte[] data,string actual){
         if(actual==expected)return;
         string detail="";string[] prior;
@@ -236,10 +253,14 @@ internal sealed partial class Engine {
         throw new IOException("已管理文件发生外部修改："+name+"；预期 SHA-256 "+expected+"；实际 "+actual+detail);
     }
     string VerifyHost(State old,State next){
+        byte[] disk;
+        return VerifyHost(old,next,out disk);
+    }
+    string VerifyHost(State old,State next,out byte[] disk){
         next.largeAddress=old.largeAddress;next.hostChecksum=old.hostChecksum;
         string expected;
         if(!old.managed.TryGetValue(ExeName,out expected))expected=old.basis;
-        byte[] disk=Bytes(Resolve(ExeName));
+        disk=Bytes(Resolve(ExeName));
         string actual=Hash(disk);
         if(actual==expected)return actual;
         bool large,sum;
@@ -260,21 +281,54 @@ internal sealed partial class Engine {
                 (different?"完整对照通过，仅 LAA / PE 校验和不同；应用时将保留。":"受管文件校验通过。");
         }
     }
+    static void CheckPluginHost(Plugin p,string target){
+        if((p.host!=target && !(p.compatibleHosts??new string[0]).Contains(target)) ||
+           (target=="stylos-2.5.8-x86" && (p.module!=null || p.shortcuts!=null)))
+            throw new InvalidDataException(p.name+" 与此宿主不兼容："+target);
+    }
     void ApplyLocked(Selection s,State old,bool setup,bool updateBindings=true){
-        if(s.revision!=Digest(Resolve(StateName)))throw new IOException("安装状态已改变，请刷新。");
+        if(s.revision!=Digest(Resolve(StateName)))throw new SelectionChangedException();
         var active=Dependencies.Ordered(s);
-        if(active.Any(p=>active.Any(q=>Conflict(p,q))))throw new InvalidDataException("插件启用冲突。");
+        foreach(var p in active){
+            var other=active.FirstOrDefault(q=>Conflict(p,q));
+            if(other!=null)throw new InvalidDataException("插件启用冲突："+p.name+" ("+p.id+") / "+other.name+" ("+other.id+")");
+        }
         var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         var workers=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         bool native=old.basis!=Legacy258;
         string target=native?"stylos-2.6.0-x86":"stylos-2.5.8-x86";
-        foreach(var p in s.plugins.Values)if((p.host!=target && !(p.compatibleHosts??new string[0]).Contains(target)) || (!native && (p.module!=null || p.shortcuts!=null)))
-            throw new InvalidDataException(p.name+" 与此宿主不兼容："+target);
-        byte[] basis=Original(old),boot=native?Images.Delta(basis,Resource("bootstrap."+old.basis)):basis;
+        foreach(var p in s.plugins.Values)CheckPluginHost(p,target);
+        byte[] basis=Original(old);
         if(!File.Exists(Saved(old.basis)))Atomic(Saved(old.basis),basis);
-        var allocations=new Dictionary<string,PatchRegion[]>(StringComparer.OrdinalIgnoreCase);
-        var adapter=native?Json.Deserialize<Layout>(Encoding.UTF8.GetString(Resource("adapter"))):new Layout{claims=new Claim[0],ownedSections=new string[0]};
-        files[ExeName]=Images.Compose(basis,boot,adapter,active,workers,allocations);
+        var next=new State{basis=old.basis,managerShortcut=old.managerShortcut,
+            plugins=s.plugins.Values.OrderBy(p=>p.id,StringComparer.Ordinal).Select(p=>new Installed{id=p.id,hash=p.hash,enabled=s.enabled.Contains(p.id)}).ToArray()};
+        var verified=new Dictionary<string,string>(old.managed,StringComparer.OrdinalIgnoreCase);
+        byte[] diskHost;
+        verified[ExeName]=VerifyHost(old,next,out diskHost);
+        // Only layout-bearing packages can change a linked image. A different manager
+        // build also invalidates reuse because its linker or bootstrap may have changed.
+        string layouts=String.Join(";",active.Where(p=>p.members.ContainsKey("layout.json")).Select(p=>p.hash));
+        next.layoutInputs=Hash(Encoding.UTF8.GetBytes(assembly.ManifestModule.ModuleVersionId+";"+old.basis+";"+layouts));
+        const string layoutFile=".stylos-plugins/layout.json";
+        string oldHost;
+        if(next.layoutInputs==old.layoutInputs && old.layoutWorkers!=null && old.managed.TryGetValue(ExeName,out oldHost) && oldHost==verified[ExeName]){
+            files[ExeName]=diskHost;
+            files[layoutFile]=VerifiedContents(old,layoutFile);
+            next.managed.Add(ExeName,oldHost);next.managed.Add(layoutFile,old.managed[layoutFile]);
+            foreach(string worker in old.layoutWorkers){
+                workers.Add(worker,VerifiedContents(old,worker));
+                next.managed.Add(worker,old.managed[worker]);
+            }
+        }else{
+            byte[] boot=native?Images.Delta(basis,Resource("bootstrap."+old.basis)):basis;
+            var allocations=new Dictionary<string,PatchRegion[]>(StringComparer.OrdinalIgnoreCase);
+            var adapter=native?Json.Deserialize<Layout>(Encoding.UTF8.GetString(Resource("adapter"))):new Layout{claims=new Claim[0],ownedSections=new string[0]};
+            files[ExeName]=Images.Compose(basis,boot,adapter,active,workers,allocations);
+            if(next.largeAddress.HasValue)ImageIdentity.SetAddressMode(files[ExeName],next.largeAddress.Value,next.hostChecksum);
+            files[layoutFile]=Encode(new {host=Hash(files[ExeName]),images=allocations});
+        }
+        next.layoutWorkers=workers.Keys.ToArray();
+        next.recordedChecksum=ImageIdentity.StoredChecksum(files[ExeName]);
         foreach(var kv in workers)RootFile(files,kv.Key,kv.Value);
         if(native)files[BridgeName]=Resource("bridge");
         var ini=new StringBuilder();var modules=active.Where(p=>p.module!=null).ToList();
@@ -307,24 +361,27 @@ internal sealed partial class Engine {
             foreach(var n in p.assets)files.Add(".stylos-plugins/active/"+p.id+"/"+n,p.members["payload/"+n]);
         }
         files[".stylos-plugins/modules.ini"]=Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(ini.ToString())).ToArray();
-        foreach(var p in s.plugins.Values)files.Add(PackageKey(p.hash),p.archive);
-        var next=new State{basis=old.basis,managerShortcut=old.managerShortcut,
-            plugins=s.plugins.Values.OrderBy(p=>p.id,StringComparer.Ordinal).Select(p=>new Installed{id=p.id,hash=p.hash,enabled=s.enabled.Contains(p.id)}).ToArray()};
-        var verified=new Dictionary<string,string>(old.managed,StringComparer.OrdinalIgnoreCase);
-        verified[ExeName]=VerifyHost(old,next);
-        if(next.largeAddress.HasValue)ImageIdentity.SetAddressMode(files[ExeName],next.largeAddress.Value,next.hostChecksum);
-        next.recordedChecksum=ImageIdentity.StoredChecksum(files[ExeName]);
-        files[".stylos-plugins/layout.json"]=Encode(new {host=Hash(files[ExeName]),images=allocations});
-        next.executableBlocks=files.Where(k=>k.Key.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || k.Key.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))
-            .ToDictionary(k=>k.Key,k=>ImageIdentity.BlockHashes(k.Value));
-        foreach(var kv in files)next.managed.Add(kv.Key,Hash(kv.Value));
+        foreach(var kv in files)if(!next.managed.ContainsKey(kv.Key))next.managed.Add(kv.Key,Hash(kv.Value));
+        foreach(var p in s.plugins.Values){
+            string path=PackageKey(p.hash);
+            files.Add(path,p.archive);next.managed.Add(path,p.hash);
+        }
+        next.executableBlocks=new Dictionary<string,string[]>();
+        foreach(var kv in files.Where(k=>k.Key.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || k.Key.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))){
+            string hash;string[] blocks;
+            if(!old.managed.TryGetValue(kv.Key,out hash) || hash!=next.managed[kv.Key] ||
+                old.executableBlocks==null || !old.executableBlocks.TryGetValue(kv.Key,out blocks) || blocks==null)
+                blocks=ImageIdentity.BlockHashes(kv.Value);
+            next.executableBlocks.Add(kv.Key,blocks);
+        }
         foreach(var kv in old.managed){
-            if(kv.Key!=ExeName)VerifyFile(old,kv.Key,kv.Value);
             if(!files.ContainsKey(kv.Key))files.Add(kv.Key,null);
         }
         foreach(var kv in next.managed){
-            if(kv.Key!=ExeName && !old.managed.ContainsKey(kv.Key) && File.Exists(Resolve(kv.Key)))
-                throw new IOException("该文件已有其他所有者："+kv.Key);
+            if(kv.Key!=ExeName && !old.managed.ContainsKey(kv.Key)){
+                if(File.Exists(Resolve(kv.Key)))throw new IOException("该文件已有其他所有者："+kv.Key);
+                verified[kv.Key]="-";
+            }
         }
         if(setup){
             byte[] me=File.ReadAllBytes(assembly.Location);
@@ -353,7 +410,7 @@ internal sealed partial class Engine {
             }
             next.shortcutDefaultsApplied=true;verified["@profile"]=Hash(prior);files["@profile"]=bound;
         }else if(updateBindings && native)next.shortcutDefaultsApplied=false;
-        files[StateName]=Encode(next);CommitFiles(files,verified);s.revision=Digest(Resolve(StateName));
+        files[StateName]=Encode(next);CommitFiles(files,verified,old,next.managed);s.revision=Digest(Resolve(StateName));
     }
     public void Apply(Selection s,bool setup=false){
         using(var guard=Lock()){

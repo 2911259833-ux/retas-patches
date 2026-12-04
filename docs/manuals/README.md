@@ -12,6 +12,11 @@
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
 | 为打字、作画和快捷键显示动画特效 | [Ridiculous Inbetweener（神经病中割）](../../stylos/ridiculous-inbetweener/README.md) |
 | 在同一画布编辑多张胶片、追加或移除胶片 | [多胶片画布](../../stylos/multi-cel/README.md) |
+| 在画布上选中线条、生成原生矢量图层 | [线条选中](../../stylos/line-selection/README.md) |
+| Deep Sketch 可选识别后端 | [Deep Sketch · Implicit Surface Extraction](../../stylos/raster-deep-sketch/README.md) |
+| Involution Prediction 可选识别后端 | [Stroke Vectorization · Involution Prediction](../../stylos/raster-involution/README.md) |
+| 后台识别扫描稿与导入位图的线条 | [位图线条识别](../../stylos/raster-lines/README.md) |
+| 胶片时间轴、曝光与洋葱皮 | [时间轴](../../stylos/timeline/README.md) |
 | 加快 F12 文件管理器打开与目录树展开 | [文件管理器加载加速](../../stylos/file-browser-acceleration/README.md) |
 | 按范围或整轨在后台装入邻张 | [后台加载胶片](../../stylos/cel-preload/README.md) |
 | 单张胶片准备与摄影表曝光缓存 | [胶片缓存](../../stylos/cel-cache/README.md)、[曝光缓存](../../stylos/exposure-cache/README.md) |
@@ -48,3 +53,5 @@
 在管理器中打开「筛选 → 依赖于」，选择一个有子插件的插件，即可同时查看它本身以及直接、间接依赖它的插件。
 
 右键已安装的组件可以单独备份。“备份全部插件”也会收录已停用的组件。全量恢复会替换插件列表，单插件恢复只更新该项及其互斥项。个人快捷键和绘图偏好保存在当前 Windows 用户配置中。[管理器更新、备份与卸载说明](../../plugin-manager/README.md)
+
+管理器 0.7.0 将备份内的 ZIP 按插件名和版本号命名，也能恢复旧格式备份。恢复因插件冲突、依赖或个别包损坏而失败时，可勾选要停用或跳过的条目，再点「继续恢复」。取消会保留原安装状态。

@@ -8,7 +8,7 @@ from pack import archive, versioned_name
 from release_output import add_output_options, output_directory, write_archive
 from release_docs import publish_documents
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)

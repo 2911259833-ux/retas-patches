@@ -4,7 +4,7 @@
   "id": "motion-timeline",
   "name": "更好的动检播放",
   "settings": "更好的动检播放",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "order": 21,
   "module": "module.dll",
   "requires": [

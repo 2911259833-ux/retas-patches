@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "cel-cache",
   "name": "后台胶片缓存",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "module": "module.dll",
   "requires": [
     {

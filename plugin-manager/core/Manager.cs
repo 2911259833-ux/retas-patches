@@ -19,9 +19,12 @@ internal sealed class ManagerWindow:Form {
     readonly Button backupKeys=new Button();
     PluginFilter filter=new PluginFilter();
     DependencyIndex dependencies;
+    int sortColumn;
+    bool descending;
+    static readonly StringComparer labelOrder=StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),true);
     readonly Button clearFilter=new Button();
     readonly Label filterCount=new Label{AutoSize=true,Margin=new Padding(6,7,0,0)};
-    bool waiting,bridgeUpdate;
+    bool waiting,bridgeUpdate,busy;
     [DllImport("user32",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string message);
     [DllImport("user32")]static extern IntPtr SendMessageTimeout(IntPtr w,uint m,IntPtr op,IntPtr arg,uint flags,uint timeout,out IntPtr result);
     delegate bool EnumWindow(IntPtr window,IntPtr arg);
@@ -73,6 +76,12 @@ internal sealed class ManagerWindow:Form {
         filters.Controls.Add(filterCount);
         list.Columns.Add("插件",236);list.Columns.Add("版本",80);list.Columns.Add("状态",75);list.Columns.Add("待应用",93);
         list.Columns.Add("依赖于",190);list.Columns.Add("标签",130);list.Columns.Add("作者",95);
+        foreach(ColumnHeader column in list.Columns)column.Tag=column.Text;
+        list.ColumnClick+=(sender,args)=>{
+            descending=args.Column==sortColumn && !descending;
+            sortColumn=args.Column;
+            RefreshRows();
+        };
         root.Controls.Add(list,0,2);
         var rowMenu=new ContextMenuStrip();
         var dependents=rowMenu.Items.Add("筛选依赖此插件的插件（含本体）",null,(s,a)=>{
@@ -100,13 +109,13 @@ internal sealed class ManagerWindow:Form {
         AllowDrop=true;
         DragEnter+=(s,a)=>{
             var files=a.Data.GetData(DataFormats.FileDrop) as string[];
-            a.Effect=!waiting && (a.AllowedEffect & DragDropEffects.Copy)!=0 && files!=null && files.Length>0 &&
+            a.Effect=!busy && !waiting && (a.AllowedEffect & DragDropEffects.Copy)!=0 && files!=null && files.Length>0 &&
                 files.All(f=>String.Equals(Path.GetExtension(f),".zip",StringComparison.OrdinalIgnoreCase) && File.Exists(f))
                 ? DragDropEffects.Copy : DragDropEffects.None;
         };
         DragDrop+=(s,a)=>{
             var files=a.Data.GetData(DataFormats.FileDrop) as string[];
-            if(!waiting && files!=null && files.Length>0)Guard(()=>ImportPackages(files));
+            if(!busy && !waiting && files!=null && files.Length>0)Guard(()=>ImportPackages(files));
         };
         Button(bar,enable,"启用",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,draft.enabled.Contains(p.id)?"disable":"enable");RefreshRows();}});
         Button(bar,remove,"卸载",delegate{var p=Selected();if(p!=null){engine.Edit(draft,p,"uninstall");RefreshRows();}});
@@ -127,7 +136,13 @@ internal sealed class ManagerWindow:Form {
             using(var f=new OpenFileDialog{Filter="插件备份|*.zip"}){
                 if(f.ShowDialog(this)!=DialogResult.OK)return;
                 if(MessageBox.Show(this,"恢复备份中的版本和启停状态？完整备份会替换插件列表，单插件备份只更新该项及其互斥项。",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-                engine.RestoreBackup(f.FileName,()=>MessageBox.Show(this,Engine.ExtendedWarning,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)==DialogResult.OK);saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="备份已恢复。";
+                string path=f.FileName;
+                RunOperation("正在校验并恢复备份…",()=>engine.RestoreBackup(path,
+                    ()=> (bool)Invoke(new Func<bool>(()=>MessageBox.Show(this,Engine.ExtendedWarning,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)==DialogResult.OK)),
+                    (message,items)=>(bool)Invoke(new Func<bool>(()=>ReviseRestore(message,items)))),restored=>{
+                    if(restored==null){status.Text="已取消恢复。";return;}
+                    saved=restored;draft=saved.Duplicate();RefreshRows();status.Text="备份已按所选启停状态恢复。";
+                });
             }
         });
         Button(maintenance,new Button(),"校验受管文件…",delegate{MessageBox.Show(this,engine.Verify(),Text);});
@@ -140,21 +155,41 @@ internal sealed class ManagerWindow:Form {
         list.SelectedIndexChanged+=(s,a)=>UpdateActions();
         list.DoubleClick+=(s,a)=>{if(settings.Enabled)Guard(OpenSettings);};
         timer.Interval=800;timer.Tick+=(s,a)=>{
+            if(busy)return;
             if(waiting && !engine.Running()){waiting=false;Guard(Commit);}
             UpdateHostButtons();
         };
         UpdateHostButtons();timer.Start();
         FormClosed+=(s,a)=>timer.Dispose();
-        FormClosing+=(s,a)=>{if(Dirty() && MessageBox.Show(this,"尚有未应用的更改。放弃更改并关闭？",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)a.Cancel=true;};
+        FormClosing+=(s,a)=>{if(busy || (Dirty() && MessageBox.Show(this,"尚有未应用的更改。放弃更改并关闭？",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes))a.Cancel=true;};
         RefreshRows();
     }
     void ImportPackages(string[] files){
-        var input=Packages.FromFiles(files,true);
+        RunOperation("正在读取插件包…",()=>Packages.FromFiles(files,true),ImportSelection);
+    }
+    void ImportSelection(PackageSelection input){
         if(input.managerUpdate!=null){ConfirmUpdate(input.managerUpdate);return;}
         var next=draft.Duplicate();foreach(var plugin in input.plugins)engine.Edit(next,plugin,"install");
         draft=next;RefreshRows();
         var hints=input.plugins.Where(p=>!saved.plugins.ContainsKey(p.id) && !String.IsNullOrWhiteSpace(p.installHint)).Select(p=>p.installHint);
         status.Text=String.Join(" ",new[]{"已读取 "+input.plugins.Count+" 个插件。"+input.Notice}.Concat(hints));
+    }
+    async void RunOperation<T>(string message,Func<T> work,Action<T> complete){
+        if(busy)return;
+        busy=true;Controls[0].Enabled=false;UseWaitCursor=true;status.Text=message;
+        try{
+            T result=default(T);
+            try{
+                bool stale=false;
+                try{result=await Task.Run(work);}catch(SelectionChangedException){stale=true;}
+                if(stale){
+                    saved=await Task.Run(()=>engine.Read());draft=saved.Duplicate();RefreshRows();
+                    throw new IOException("其他操作已改变插件状态。列表已刷新，请重新选择。");
+                }
+            }
+            finally{UseWaitCursor=false;Controls[0].Enabled=true;busy=false;}
+            complete(result);
+        }catch(Exception ex){MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);UpdateActions();}
     }
     async void CheckOnline(){
         try{
@@ -182,18 +217,74 @@ internal sealed class ManagerWindow:Form {
             ConfirmUpdate(f.FileName);
         }
     }
+    bool ReviseRestore(string failure,List<RestoreItem> items){
+        using(var dialog=new Form{Text="调整备份恢复",StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,
+            MinimumSize=new Size(500,350),ClientSize=new Size(640,430)}){
+            var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),RowCount=4,ColumnCount=1};
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,66));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            dialog.Controls.Add(layout);
+            layout.Controls.Add(new TextBox{ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,Text=failure},0,0);
+            layout.Controls.Add(new Label{AutoSize=true,Dock=DockStyle.Fill,Text="勾选本次要停用的插件。标为「跳过备份包」的项目会保留本机已有版本并停用，尚未安装的会略过。"},0,1);
+            var list=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true,HorizontalScrollbar=true,AccessibleName="本次停用或跳过的插件"};
+            foreach(var item in items.Where(i=>i.entry.enabled || i.error!=null))list.Items.Add(item,item.excluded);
+            layout.Controls.Add(list,0,2);
+            var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};
+            var cancel=new Button{Text="取消恢复",AutoSize=true,DialogResult=DialogResult.Cancel};
+            var retry=new Button{Text="继续恢复",AutoSize=true,DialogResult=DialogResult.OK,Enabled=false};
+            list.ItemCheck+=(sender,e)=>{
+                retry.Enabled=Enumerable.Range(0,list.Items.Count).Any(i=>
+                    (i==e.Index?e.NewValue==CheckState.Checked:list.GetItemChecked(i))!=((RestoreItem)list.Items[i]).excluded);
+            };
+            buttons.Controls.Add(cancel);buttons.Controls.Add(retry);layout.Controls.Add(buttons,0,3);
+            dialog.AcceptButton=retry;dialog.CancelButton=cancel;
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+            for(int i=0;i<list.Items.Count;i++)((RestoreItem)list.Items[i]).excluded=list.GetItemChecked(i);
+            return true;
+        }
+    }
     void Button(FlowLayoutPanel panel,Button b,string title,Action action){b.Text=title;b.AutoSize=true;b.Click+=(s,a)=>Guard(action);panel.Controls.Add(b);}
     void Guard(Action action){try{action();}catch(Exception ex){MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);UpdateActions();}}
     Plugin Selected(){return list.SelectedItems.Count==0?null:(Plugin)list.SelectedItems[0].Tag;}
     static string State(Selection s,Plugin p){return s.enabled.Contains(p.id)?"已启用":s.plugins.ContainsKey(p.id)?"已停用":"未安装";}
     bool Dirty(){return bridgeUpdate || !saved.Same(draft);}
     Plugin[] Catalog(){return draft.plugins.Values.Concat(saved.plugins.Values.Where(p=>!draft.plugins.ContainsKey(p.id))).OrderBy(p=>p.name).ToArray();}
+    static int CompareVersions(string a,string b){
+        if(a=="—" || b=="—")return (a!="—").CompareTo(b!="—");
+        var left=a.Split('.');
+        var right=b.Split('.');
+        for(int i=0;i<left.Length;i++){
+            string x=left[i].TrimStart('0'),y=right[i].TrimStart('0');
+            int result=x.Length.CompareTo(y.Length);
+            if(result==0)result=String.CompareOrdinal(x,y);
+            if(result!=0)return result;
+        }
+        return 0;
+    }
+    int CompareRows(ListViewItem left,ListViewItem right){
+        string a=left.SubItems[sortColumn].Text,b=right.SubItems[sortColumn].Text;
+        int result;
+        if(sortColumn==1)result=CompareVersions(a,b);
+        else if(sortColumn==3)result=(a.Length!=0).CompareTo(b.Length!=0);
+        else result=labelOrder.Compare(a,b);
+        if(result==0)result=labelOrder.Compare(left.Text,right.Text);
+        if(result==0)result=String.CompareOrdinal(((Plugin)left.Tag).id,((Plugin)right.Tag).id);
+        return descending?-Math.Sign(result):result;
+    }
     void RefreshRows(){
         var selected=Selected();list.BeginUpdate();list.Items.Clear();list.ShowItemToolTips=true;
+        foreach(ColumnHeader column in list.Columns)
+            column.Text=(string)column.Tag+(column.Index==sortColumn?(descending?" ▼":" ▲"):"");
         var catalog=Catalog();
         dependencies=new DependencyIndex(catalog);
+        var rows=new List<ListViewItem>();
         foreach(var p in filter.Rows(catalog,dependencies)){var item=new ListViewItem(p.name){Tag=p};item.SubItems.Add(saved.Label(p));item.SubItems.Add(State(saved,p));string want=State(draft,p);
-            item.SubItems.Add(draft.Label(p)!=saved.Label(p) && draft.plugins.ContainsKey(p.id) ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);
+            Plugin previous;
+            bool changedPackage=draft.plugins.ContainsKey(p.id) && (!saved.plugins.TryGetValue(p.id,out previous) || previous.hash!=p.hash);
+            item.SubItems.Add(changedPackage ? want+" "+draft.Label(p) : want==State(saved,p)?"":want);
             string required=dependencies.Describe(p);item.SubItems.Add(required);
             if(required.Length!=0)item.ToolTipText="依赖于："+required;
             item.SubItems.Add(String.Join("、",p.tags??new string[0]));item.SubItems.Add(String.Join("、",p.authors??new string[0]));
@@ -202,9 +293,16 @@ internal sealed class ManagerWindow:Form {
                 item.ToolTipText+=Environment.NewLine+"当前选择的可选依赖："+String.Join("、",p.optionalRequires.Select(dep=>
                     dep.id+(matched.Contains(dep.id)?"（版本匹配且已启用）":"（未匹配）")));
             }
-            list.Items.Add(item);if(selected!=null && selected.id==p.id)item.Selected=true;}
+            rows.Add(item);}
+        rows.Sort(CompareRows);
+        list.Items.AddRange(rows.ToArray());
         clearFilter.Enabled=filter.Active;filterCount.Text=filter.Active?(filter.parent==null?"":"依赖于 "+dependencies.Name(filter.parent)+"（含本体）　")+"显示 "+list.Items.Count+" / "+catalog.Length+" 个插件":"";
-        list.EndUpdate();UpdateActions();
+        list.EndUpdate();
+        if(selected!=null){
+            var row=rows.Find(item=>((Plugin)item.Tag).id==selected.id);
+            if(row!=null){row.Selected=true;row.Focused=true;row.EnsureVisible();}
+        }
+        UpdateActions();
     }
     void UpdateActions(){
         var p=Selected();bool installed=p!=null && draft.plugins.ContainsKey(p.id);
@@ -218,7 +316,11 @@ internal sealed class ManagerWindow:Form {
     void Commit(){
         if(Engine.WarnExtended(draft,saved) && MessageBox.Show(this,Engine.ExtendedWarning,Text,MessageBoxButtons.OKCancel,
             MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK){RefreshRows();return;}
-        var current=engine.Read();if(!current.Same(saved)||current.revision!=saved.revision){saved=current;draft=current.Duplicate();RefreshRows();throw new IOException("其他操作已改变插件状态。列表已刷新，请重新选择。");}engine.Apply(draft);bridgeUpdate=false;saved=engine.Read();draft=saved.Duplicate();RefreshRows();status.Text="已应用，重新打开 Stylos 后生效。";}
+        var changes=draft.Duplicate();
+        RunOperation("正在校验并应用插件更改…",()=>{engine.Apply(changes);return changes;},applied=>{
+            bridgeUpdate=false;saved=applied;draft=saved.Duplicate();RefreshRows();status.Text="已应用，重新打开 Stylos 后生效。";
+        });
+    }
     void UpdateHostButtons(){
         bool open=engine.VisitStylos()!=0;
         startStylos.Enabled=!open && !waiting;
@@ -289,16 +391,17 @@ internal static class Program{
             dir=File.Exists(args[1])?Path.GetDirectoryName(Path.GetFullPath(args[1])):args[1];var e=new Engine(dir);e.Recover();
             if(args[0]=="--migrate"){var input=Packages.FromFiles(args.Skip(2).ToArray(),false);e.Migrate(input.plugins);if(input.skipped.Count>0)Console.WriteLine(input.Notice);return 0;}
             if(args.Length==2 && args[0]=="--verify"){Console.WriteLine(e.Verify());return 0;}
-            var state=e.Read();
             if(args.Length==3 && args[0]=="--backup-keys"){e.SaveKeys(args[2],null);return 0;}
             if(args.Length==3 && args[0]=="--restore-keys"){e.RestoreKeys(args[2]);return 0;}
             if(args.Length==4 && args[0]=="--import-keys"){e.SaveKeys(args[3],args[2]);return 0;}
             if(args.Length==4 && args[0]=="--backup"){e.BackupPlugin(args[2],args[3]);return 0;}
             if(args.Length==3 && args[0]=="--backup"){e.Backup(args[2]);return 0;}
             if(args.Length==3 && args[0]=="--restore"){e.RestoreBackup(args[2]);return 0;}
+            if(args.Length>=5 && args[0]=="--restore" && args[3]=="--disable"){e.RestoreBackup(args[2],disable:args.Skip(4));return 0;}
             if(args.Length==2 && args[0]=="--update"){e.StartMaintenance(e.FetchLatest(),false);return 0;}
             if(args.Length==3 && args[0]=="--update"){e.StartMaintenance(args[2],false);return 0;}
             if(args.Length==2 && args[0]=="--self-uninstall"){e.StartMaintenance(null,false);return 0;}
+            var state=e.Read();
             if(args[0]=="--list"){foreach(var p in state.plugins.Values)Console.WriteLine(p.id+" "+(state.enabled.Contains(p.id)?"enabled":"disabled")+" "+p.version);return 0;}
             if(args[0]=="--setup" && args.Length==2){e.Apply(state,true);return 0;}
             var previous=state.Duplicate();
