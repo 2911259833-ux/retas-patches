@@ -30,3 +30,23 @@ static inline void preview_object(WCHAR name[96], DWORD pid, DWORD serial,
   swprintf(name, 96, L"Local\\StylosPreview1-%u-%u-%u-%ls", (unsigned)pid,
            (unsigned)serial, (unsigned)exporting, suffix);
 }
+
+// Optional editable-canvas client. Masks use the score's native column order.
+typedef struct {
+  LONG split, bank, interactive, groups, failed;
+  BYTE included[100];
+} TimelinePreview;
+static inline void timeline_surface_name(WCHAR name[96], DWORD pid,
+                                         DWORD serial, LONG request,
+                                         unsigned group) {
+  swprintf(name, 96, L"Local\\StylosTimeline-%u-%u-%u-%u", (unsigned)pid,
+           (unsigned)serial, (unsigned)request, group);
+}
+
+typedef struct {
+  unsigned count;
+  struct {
+    WCHAR path[MAX_PATH];
+    DWORD color, opacity;
+  } items[20];
+} TimelineSkins;

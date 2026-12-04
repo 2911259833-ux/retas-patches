@@ -460,6 +460,12 @@ static BOOL WINAPI select_page(DWORD id, int ordinal) {
   }
   return TRUE;
 }
+static BOOL WINAPI step_light_page(DWORD id, int direction) {
+  if (!id || page_canvas != id)
+    return FALSE;
+  select_page(id, max(0, page_key - '1' + (direction < 0 ? -1 : 1)));
+  return TRUE;
+}
 // Stylos accelerators and the optional modifier manager can consume Alt+digits
 // before the view sees WM_KEYDOWN. Take ownership of the whole held chord.
 static LRESULT CALLBACK inspection_keys(int code, WPARAM remove, LPARAM lp) {
@@ -605,6 +611,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                           GetCurrentThreadId())) {
       ui_thread = GetCurrentThreadId();
       h->provide(RETAS_LIGHT_PAGING, (void*)&paging);
+      h->provide("retas.step-light-page.v1", (void*)step_light_page);
       h->provide(RETAS_SELECT_LIGHT_PAGE, (void*)select_page);
       h->provide(RETAS_INSPECTION_MODIFIERS, (void*)tool_mask);
       return TRUE;

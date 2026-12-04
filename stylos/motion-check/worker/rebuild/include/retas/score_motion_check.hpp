@@ -55,7 +55,7 @@ struct PreparedMotionCel {
 // unscaled, opaque BGRX surface shared by playback and the exposure cache.
 void render_stylos_bgrx(int width, int height, const MotionCheckSettings&,
     std::span<const PreparedMotionCel* const> layers, std::span<std::uint8_t> pixels,
-    const std::function<void(size_t,const std::function<void(size_t)>&)>& parallel);
+    const std::function<void(size_t,const std::function<void(size_t)>&)>& parallel, bool keep_alpha = false);
 
 // Snapshots Score data, CF06 entries, paths, settings and codec descriptors.
 // Files are loaded lazily (ShowAll also probes them for page dimensions).

@@ -342,6 +342,7 @@
 !/stylos/light-table-edit/README.md
 !/tests/plugins/verify_cel_canvas.c
 !/tests/plugins/verify_cel_limits.c
+!/tests/plugins/verify_cel_cache_revisit.c
 
 !/stylos/better-light-paging/
 !/stylos/better-light-paging/*.[ch]
@@ -360,3 +361,12 @@
 !/stylos/motion-export/Build.ps1
 !/stylos/motion-export/README.md
 !/stylos/motion-check/worker/preview_session.hpp
+
+!/stylos/timeline/
+!/stylos/timeline/*.[ch]
+!/stylos/timeline/*.ps1
+!/stylos/timeline/README.md
+!/stylos/timeline/Cargo.toml
+!/stylos/timeline/Cargo.lock
+!/stylos/timeline/src/
+!/stylos/timeline/src/*.rs

@@ -133,9 +133,9 @@ static std::optional<retas::PreparedMotionCel> read_drawing(const fs::path& path
     cel.pixels.resize(start);if(start)std::memcpy(cel.pixels.data(),raw.data()+size_t(hdr.runs)*sizeof(DiskRun),start*4);
     return cel;
 }
-static void save_drawing(const fs::path& dir,const fs::path& path,const retas::PreparedMotionCel& cel,DWORD disk_mib){
+static bool save_drawing(const fs::path& dir,const fs::path& path,const retas::PreparedMotionCel& cel,DWORD disk_mib){
     const size_t size=cel.runs.size()*sizeof(DiskRun)+cel.pixels.size()*4;
-    if(size>max_drawing_bytes||cel.missing)return;
+    if(size>max_drawing_bytes||cel.missing)return false;
     std::vector<BYTE> raw(std::max<size_t>(1,size));size_t pos=0;
     for(const auto& run:cel.runs){
         DiskRun r{DWORD(run.x),DWORD(run.y),DWORD(run.end-run.begin)};
@@ -143,7 +143,7 @@ static void save_drawing(const fs::path& dir,const fs::path& path,const retas::P
     }
     if(!cel.pixels.empty())std::memcpy(raw.data()+pos,cel.pixels.data(),cel.pixels.size()*4);
     uLongf bound=compressBound(uLong(size));std::vector<BYTE> packed(bound);
-    if(compress2(packed.data(),&bound,raw.data(),uLong(size),1)!=Z_OK)return;
+    if(compress2(packed.data(),&bound,raw.data(),uLong(size),1)!=Z_OK)return false;
     DrawingHeader hdr{0x314c4543,DWORD(cel.runs.size()),DWORD(cel.pixels.size()),DWORD(bound),fingerprint({raw.data(),size})};
-    store_cache_file(dir.c_str(),path.c_str(),&hdr,sizeof(hdr),packed.data(),hdr.packed,disk_mib);
+    return store_cache_file(dir.c_str(),path.c_str(),&hdr,sizeof(hdr),packed.data(),hdr.packed,disk_mib);
 }

@@ -1,0 +1,14 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Timeline.zip",
+  "sources": [
+    "stylos/timeline/bridge.c"
+  ],
+  "runtimeBuild": "Build.ps1",
+  "runtimeNotices": [
+    "THIRD-PARTY.txt"
+  ],
+  "libraries": [
+    "advapi32"
+  ]
+}

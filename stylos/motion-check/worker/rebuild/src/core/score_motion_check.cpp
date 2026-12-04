@@ -52,6 +52,23 @@ std::optional<std::uint32_t> number(std::string text,bool localized=false){
     const unsigned b=a&&end+1<text.size()&&valid(text[end+1])?unsigned(text[end+1]):0;
     return a?(value<<16)|(b<<8)|a:value;
 }
+// The registered string is authoritative. Only conventional inbetween
+// numbers have a secondary numeric spelling (e.g. 0001A and 1a).
+std::optional<std::uint32_t> inbetween_alias(const std::string& label){
+    const auto end=label.find_first_not_of("0123456789");
+    const auto digits=end==std::string::npos?label.size():end;
+    if(!digits || label.size()-digits>2)return {};
+    std::uint32_t value=0;
+    for(std::size_t i=0;i<digits;++i){
+        value=value*10+unsigned(label[i]-'0');
+        if(value>6000)return {};
+    }
+    for(std::size_t i=digits;i<label.size();++i){
+        const char c=label[i];
+        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='+'||c=='-'))return {};
+    }
+    return value?number(label,true):std::nullopt;
+}
 BaseInfo paper(const Mn6BaseInfo& m){
     BaseInfo b;b.dpi=std::bit_cast<double>(m.dpi_bits);
     for(std::size_t i=0;i<16;++i)b.lengths[i]={std::bit_cast<double>(m.lengths[i].value_bits),std::bit_cast<std::int32_t>(m.lengths[i].unit),std::bit_cast<double>(m.lengths[i].dpi_bits)};
@@ -124,7 +141,7 @@ void render_stylos_bgrx(int width, int height,
                         const MotionCheckSettings& settings,
                         std::span<const PreparedMotionCel* const> layers,
                         std::span<std::uint8_t> out,
-                        const ScoreMotionCheckSession::Parallel& parallel) {
+                        const ScoreMotionCheckSession::Parallel& parallel, bool keep_alpha) {
   extent(width, height);
   if (out.size() != size_t(width) * height * 4)
     throw std::invalid_argument("Invalid preview surface");
@@ -155,6 +172,7 @@ void render_stylos_bgrx(int width, int height,
         }
       }
     }
+    if (keep_alpha) return;
     if (bg[0] == 255 && bg[1] == 255 && bg[2] == 255) {
       // Transparent pixels were initialized to white.
       for (auto* p = first; p < end; p += 4)
@@ -203,8 +221,9 @@ struct ScoreMotionCheckSession::State {
     std::optional<std::filesystem::path> source(const Column& column,std::size_t frame,Budget& budget)const{
         budget.visit(1);if(!column.group||column.labels[frame-first].empty())return {};
         const auto& group=groups[*column.group];const auto& label=column.labels[frame-first];
-        if(settings.show_score_layer==1){const auto found=group.exact.find(label);if(found!=group.exact.end())return found->second;}
-        else if(const auto n=number(label,renderer==ScoreMotionRenderer::Stylos260)){const auto found=group.numeric.find(*n);if(found!=group.numeric.end())return found->second;}
+        if(const auto found=group.exact.find(label);found!=group.exact.end())return found->second;
+        if(settings.show_score_layer==1)return std::filesystem::path{};
+        if(const auto n=renderer==ScoreMotionRenderer::Stylos260?inbetween_alias(label):number(label)){const auto found=group.numeric.find(*n);if(found!=group.numeric.end())return found->second;}
         else return {}; // An unparseable SECOND-bank label is skipped natively.
         return std::filesystem::path{}; // matched group, missing entry
     }
@@ -373,8 +392,13 @@ ScoreMotionCheckSession::ScoreMotionCheckSession(const ScoreDocument& document,c
                     if(entry.filename.empty()||entry.filename=="."||entry.filename==".."||(renderer==ScoreMotionRenderer::Stylos260?batch_text_detail::utf8(file):entry.filename).find_first_of("/\\:")!=std::string::npos)throw std::invalid_argument("Unsafe Score CF06 filename");
                     budget.allocate(entry.filename.size()*4+entry.number.size()*2+sizeof(std::filesystem::path)*2+256);
                     const auto label=renderer==ScoreMotionRenderer::Stylos260?batch_text_detail::decode(entry.number,root.metadata_encoding()):entry.number;
-                    if(settings.show_score_layer==1)group.exact.try_emplace(label,p);
-                    else if(const auto n=number(label,renderer==ScoreMotionRenderer::Stylos260))group.numeric.try_emplace(*n,p);
+                    if(settings.show_score_layer==1 || renderer==ScoreMotionRenderer::Stylos260)group.exact.try_emplace(label,p);
+                    if(settings.show_score_layer==2){
+                        if(const auto n=renderer==ScoreMotionRenderer::Stylos260?inbetween_alias(label):number(label)){
+                            auto [it,inserted]=group.numeric.try_emplace(*n,p);
+                            if(renderer==ScoreMotionRenderer::Stylos260 && !inserted && it->second!=p)it->second.clear();
+                        }
+                    }
                 }
                 group_names.emplace(name,s.groups.size());s.groups.push_back(std::move(group));
             }
@@ -393,7 +417,7 @@ ScoreMotionCheckSession::ScoreMotionCheckSession(const ScoreDocument& document,c
         std::string held;for(std::size_t f=0;f<=s.last;++f){budget.visit(1);const auto& cell=layer.cells[f];if(cell.marker&1)held=renderer==ScoreMotionRenderer::Stylos260?batch_text_detail::decode(prefix(cell.label),root.metadata_encoding()):prefix(cell.label);else if(cell.marker&8)held.clear();if(f>=s.first)column.labels[f-s.first]=held;}s.columns.push_back(std::move(column));
     }
     std::map<std::vector<std::string>,std::size_t> cache_ids;s.ids.reserve(count);
-    for(std::size_t f=0;f<count;++f){std::vector<std::string> key;for(const auto& c:s.columns){budget.visit(1);key.push_back(fold(c.labels[f]));}
+    for(std::size_t f=0;f<count;++f){std::vector<std::string> key;for(const auto& c:s.columns){budget.visit(1);key.push_back(renderer==ScoreMotionRenderer::Stylos260?c.labels[f]:fold(c.labels[f]));}
         auto found=cache_ids.find(key);if(found==cache_ids.end()){budget.allocate(key.size()*(sizeof(std::string)+8)+128);const auto id=cache_ids.size();cache_ids.emplace(std::move(key),id);s.representatives.push_back(f+s.first);s.ids.push_back(id);}else s.ids.push_back(found->second);
     }
     s.caches.resize(cache_ids.size());

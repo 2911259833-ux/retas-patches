@@ -23,13 +23,15 @@ typedef struct Batch {
   DWORD canvas, ticket, total;
   Item* items;
   BYTE *set, *origin;
+  BOOL automatic, stale;
   WCHAR origin_path[MAX_PATH];
 } Batch;
 typedef struct Watch {
   struct Watch* next;
   DWORD id, settings;
   BOOL warned;
-  WCHAR center[MAX_PATH];
+  WCHAR center[MAX_PATH], observed[MAX_PATH];
+  DWORD since;
 } Watch;
 static const RetasCelCanvas* api;
 static const RetasBackgroundTasks* tasks;
@@ -94,9 +96,37 @@ static BOOL same_reference(Batch* batch) {
   }
   return FALSE;
 }
+// Whole-track loads may follow movement within the same track; moving to a
+// different sequence supersedes only the automatically scheduled batch.
+static BOOL still_current(Batch* b, const RetasCanvasInfo* info) {
+  if (!b->automatic)
+    return TRUE;
+  if (info->fixed)
+    return FALSE;
+  if (!config.whole)
+    return !_wcsicmp(b->origin_path, info->active);
+  const WCHAR *a = wcsrchr(b->origin_path, L'\\'),
+              *z = wcsrchr(info->active, L'\\');
+  return a && z && a - b->origin_path == z - info->active &&
+         !_wcsnicmp(b->origin_path, info->active, (size_t)(a - b->origin_path));
+}
+static void stop_batch(Batch* b) {
+  if (!b->stale) {
+    b->stale = TRUE;
+    tasks->cancel(b->ticket);
+  }
+}
 static LRESULT CALLBACK deliver(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == Deliver) {
     Delivery* d = (void*)lp;
+    if (d->batch->automatic) {
+      RetasCanvasInfo info;
+      if (d->batch->stale || !api->info(d->batch->canvas, &info) ||
+          !still_current(d->batch, &info)) {
+        stop_batch(d->batch);
+        return CelRejected;
+      }
+    }
     if (d->batch->origin && !d->item->cookie) {
       if (!same_reference(d->batch)) {
         tasks->cancel(d->batch->ticket);
@@ -111,6 +141,11 @@ static LRESULT CALLBACK deliver(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   }
   if (m == Complete) {
     Batch* b = (void*)lp;
+    if (b->automatic && b->stale) {
+      Watch* state = observer(b->canvas);
+      if (state && !_wcsicmp(state->center, b->origin_path))
+        state->center[0] = 0;
+    }
     Batch** link = &batches;
     while (*link && *link != b) {
       link = &(*link)->next;
@@ -259,6 +294,9 @@ static void schedule(RetasCanvasInfo* info, BYTE* reference, DWORD mode) {
     return;
   }
   b->canvas = info->id;
+  b->automatic = reference == NULL;
+  if (b->automatic)
+    wcscpy(b->origin_path, info->active);
   b->items = calloc(last - first + 1, sizeof(Item));
   if (!b->items) {
     free(b);
@@ -286,14 +324,23 @@ static void schedule(RetasCanvasInfo* info, BYTE* reference, DWORD mode) {
     if (cookie) {
       following = cookie;
     }
-    if (!cookie || api->loaded(info->id, cookie)) {
+    if (!cookie || (!reference && i == center) ||
+        api->loaded(info->id, cookie)) {
       continue;
     }
     b->items[b->total].cookie = cookie;
     wcscpy(b->items[b->total++].path, path);
   }
   if (b->total) {
-    b->ticket = tasks->enqueue(L"cel-preload", L"加载画布胶片", 0, 1, 0, 1);
+    WCHAR folder[MAX_PATH], label[96];
+    wcscpy(folder, info->active);
+    WCHAR* leaf = wcsrchr(folder, L'\\');
+    if (leaf)
+      *leaf = 0;
+    const WCHAR* track = wcsrchr(folder, L'\\');
+    swprintf(label, ARRAYSIZE(label), L"加载画布胶片 · %.60ls（%u 张）",
+             track ? track + 1 : folder, b->total);
+    b->ticket = tasks->enqueue(L"cel-preload", label, 0, 1, 0, 1);
   }
   if (b->ticket) {
     b->next = batches;
@@ -322,9 +369,8 @@ static void WINAPI load_neighbors(DWORD id, BYTE* row, DWORD mode) {
 static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
   RetasCanvasInfo info;
   for (Batch* b = batches; b; b = b->next) {
-    if (!api->info(b->canvas, &info)) {
-      tasks->cancel(b->ticket);
-    }
+    if (!api->info(b->canvas, &info) || !still_current(b, &info))
+      stop_batch(b);
   }
   Watch** link = &watched;
   while (*link) {
@@ -345,7 +391,7 @@ static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
   }
   if (state->settings != settings_generation) {
     state->warned = FALSE;
-    state->center[0] = 0;
+    state->center[0] = state->observed[0] = 0;
     state->settings = settings_generation;
   }
   unsigned count;
@@ -358,7 +404,16 @@ static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t) {
                 L"后台加载胶片", MB_ICONINFORMATION);
     return;
   }
-  if (info.inspecting || info.fixed || !_wcsicmp(info.active, state->center)) {
+  if (_wcsicmp(state->observed, info.active)) {
+    wcscpy(state->observed, info.active);
+    state->since = t;
+    // A cancelled partial batch must be able to resume on a return visit.
+    for (Batch* b = batches; b; b = b->next)
+      if (b->canvas == info.id && b->stale)
+        state->center[0] = 0;
+  }
+  if (info.inspecting || info.fixed || t - state->since < 1000 ||
+      !_wcsicmp(info.active, state->center)) {
     return;
   }
   for (Batch* b = batches; b; b = b->next) {
