@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "multi-cel",
   "name": "多胶片画布",
-  "version": "1.1.5",
+  "version": "1.4.1",
   "module": "module.dll",
   "requires": [],
   "tags": [

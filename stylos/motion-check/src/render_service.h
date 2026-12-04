@@ -193,12 +193,22 @@ static int poll_saved(DWORD job,BOOL cancel){
 // Single-cel tasks share the renderer with exposures and playback. Never hold
 // serviceLock while waiting for worker I/O. A foreground request can preempt
 // this lease simply by replacing the managed service.
-EXPORT BOOL __cdecl PrepareCachedCel(const WCHAR* path, DWORD ticket,
-                                     const TaskBudget* grant) {
+EXPORT BOOL __cdecl CachedCelRendererReady(void) {
+  if (!TryAcquireSRWLockShared(&serviceLock))
+    return FALSE;
+  BOOL ready = !hostService.bg && !celOwner;
+  ReleaseSRWLockShared(&serviceLock);
+  return ready;
+}
+EXPORT BOOL __cdecl PrepareCachedCelWithPath(const WCHAR* path, DWORD ticket,
+                                             const TaskBudget* grant,
+                                             WCHAR* published) {
   if (!tasks || !grant || !path || wcslen(path) >= MAX_PATH)
     return FALSE;
-  if (!TryAcquireSRWLockExclusive(&serviceLock))
+  if (!TryAcquireSRWLockExclusive(&serviceLock)) {
+    trace("cel-busy", ticket, 0);
     return FALSE;
+  }
   BOOL submitted = FALSE;
   if (!hostService.bg && (!celOwner || celOwner == ticket) &&
       connect_service(grant)) {
@@ -208,14 +218,18 @@ EXPORT BOOL __cdecl PrepareCachedCel(const WCHAR* path, DWORD ticket,
     if (n && n + ARRAYSIZE(suffix) <= MAX_PATH) {
       wcscat(r->preferences, suffix);
       wcscpy(r->sheet, path);
+      r->sources[0][0] = 0;
       submitted = submit_request(MotionOneCel, grant);
       if (submitted)
         celOwner = ticket;
     }
   }
   ReleaseSRWLockExclusive(&serviceLock);
-  if (!submitted)
+  if (!submitted) {
+    trace("cel-deferred", ticket, GetLastError());
     return FALSE;
+  }
+  trace("cel-submit", ticket, 0);
   ULONGLONG start = GetTickCount64();
   for (;;) {
     Sleep(20);
@@ -225,16 +239,28 @@ EXPORT BOOL __cdecl PrepareCachedCel(const WCHAR* path, DWORD ticket,
     BOOL done =
         ours && WaitForSingleObject(hostService.done, 0) == WAIT_OBJECT_0;
     BOOL ok = done && hostService.r->success;
+    if (ok && published)
+      lstrcpynW(published, hostService.r->sources[0], MAX_PATH);
     BOOL failed = ours && !done &&
                   (state == TaskStopping || state == TaskCancelled ||
                    GetTickCount64() - start > 120000 ||
                    WaitForSingleObject(hostService.process, 0) != WAIT_TIMEOUT);
+    if (done)
+      trace("cel-done", ticket, hostService.r->success);
+    if (failed) {
+      DWORD code = 0;
+      GetExitCodeProcess(hostService.process, &code);
+      trace("cel-stop", ticket, (int)code);
+    }
     if (failed)
       stop_service();
     ReleaseSRWLockExclusive(&serviceLock);
     if (!ours || done || failed)
       return ok;
   }
+}
+EXPORT BOOL __cdecl PrepareCachedCel(const WCHAR* path,DWORD ticket,const TaskBudget* grant){
+  return PrepareCachedCelWithPath(path,ticket,grant,NULL);
 }
 EXPORT void __cdecl ReleaseCachedCel(DWORD ticket) {
   AcquireSRWLockExclusive(&serviceLock);

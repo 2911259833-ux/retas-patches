@@ -33,6 +33,7 @@ cel-cache : on
 exposure-cache : on
 motion-check : on
 motion-timeline : on
+timeline : on
 motion-export : on
 mousewheel-zoom : on
 

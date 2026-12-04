@@ -35,6 +35,8 @@ static LRESULT CALLBACK canvas_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
   }
   if (m == WM_NCDESTROY) {
     RemoveWindowSubclass(w, canvas_proc, id);
+    if (exposure.owner == c->info.id) set_exposure(0,0,0,NULL,NULL,NULL);
+    if (onion_owner == c->info.id) set_onions(0, NULL, 0, FALSE);
     Canvas** link = &canvases;
     while (*link && *link != c) {
       link = &(*link)->next;
@@ -544,12 +546,24 @@ static void CELCALL document_changed(BYTE* doc, void* sender, DWORD flags,
   }
   original_update(doc, sender, flags, detail);
 }
+static BOOL WINAPI select_timeline_cel(DWORD id, const WCHAR* path,
+                                       HWND palette) {
+  BOOL ok = select_from_palette(id, path, palette);
+  Canvas* c = find_canvas(id);
+  if (c && ok) {
+    single_selection(c, c->primary);
+  } else if (c && *c->pending && !_wcsicmp(c->pending, path)) {
+    c->pending_single = TRUE;
+  }
+  return ok;
+}
 BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   if (!host || !plugin || host->abi != RETAS_PLUGIN_ABI ||
       plugin->size < sizeof(*plugin) || !native_init()) {
     return FALSE;
   }
   panel_host = host;
+  step_services = host;
   repaint_message = RegisterWindowMessageW(L"Retas.MultiCel.Refresh");
   if (!repaint_message) {
     return FALSE;
@@ -623,6 +637,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   host->provide(RETAS_CEL_SELECT_ORDINAL, (void*)select_ordinal);
   host->provide(RETAS_PRELOAD_REFERENCE, (void*)preload_reference);
   host->provide(RETAS_CEL_SURFACE, (void*)render_with_dpi);
+  host->provide(RETAS_TIMELINE_ON_TABLE,(void*)timeline_on_table);
+  host->provide(RETAS_EXPOSURE_PLANES, (void*)set_exposure);
+  host->provide(RETAS_TIMELINE_SELECT, (void*)select_timeline_cel);
+  host->provide(RETAS_TIMELINE_CANVAS, (void*)&timeline_canvas);
   plugin->create_page = settings;
   plugin->accept_page = accept_settings;
   plugin->message = panel_keys;

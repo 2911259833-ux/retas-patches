@@ -1,0 +1,7 @@
+{
+  "schema": 4, "host": "stylos-2.6.0-x86", "id": "timeline",
+  "name": "时间轴", "settings": "时间轴", "version": "0.4.1", "order": 32,
+  "module": "module.dll", "assets": ["timeline-panel.exe"],
+  "requires": [{"id":"multi-cel","ranges":[{"minimum":"1.4.0"}]},{"id":"cel-navigation"},{"id":"exposure-cache"},{"id":"cel-cache","ranges":[{"minimum":"1.2.1"}]}],
+  "tags": ["胶片", "时间轴"]
+}

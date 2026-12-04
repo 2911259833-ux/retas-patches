@@ -194,11 +194,14 @@ class PreparedDrawings {
 static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::path& out,const CacheContext& ctx,
         const RenderSettings& config,RenderPool& pool,MotionRequest* status=nullptr,BYTE* shared=nullptr,
         const std::map<fs::path,Hash>* expected=nullptr,const DirtyLoader& dirty_loader={},LiveFrames* volatile_frames=nullptr,
-        double display_scale=100, DisplayFrame* display=nullptr, PreparedDrawings* drawings=nullptr){
+        double display_scale=100, DisplayFrame* display=nullptr, PreparedDrawings* drawings=nullptr, bool keep_alpha=false){
     const auto frames=plan.unique_frames();const auto [w,h]=plan.unscaled_size();
     const auto& settings=plan.settings();Hash prefs{};
     if(!worker_settings_key(100,settings.background,settings.show_score_layer,settings.darken,settings.show_shadow_layer,
                             settings.show_all,w,h,prefs.data()))throw std::runtime_error("Cannot identify playback settings");
+    if (keep_alpha) { // Domain-separate transparent editing layers from opaque playback frames.
+        std::array<Hash,2> key{prefs,{}};key[1][0]=1;prefs=fingerprint({reinterpret_cast<const BYTE*>(key.data()),sizeof(key)});
+    }
     const auto cel_options=drawing_settings(settings.show_all,settings.show_shadow_layer,w,h,ctx);
     const size_t limit=std::min(config.threads?unsigned(config.threads):std::min(4u,unsigned(render_cpus())),
                                 std::max(1u,unsigned(config.memory_mib)/128));
@@ -316,10 +319,11 @@ static RenderResult render_plan(retas::ScoreMotionCheckSession& plan,const fs::p
             std::vector<BYTE> scratch;
             if(!shared){require_frame_space(out,size_t(w)*h*4);scratch.resize(size_t(w)*h*4);}
             std::span<BYTE> pixels(shared?shared:scratch.data(),size_t(w)*h*4);
-            retas::render_stylos_bgrx(w,h,settings,layers,pixels,parallel);
+            retas::render_stylos_bgrx(w,h,settings,layers,pixels,parallel,keep_alpha);
             if(!dirty_loader&&!store_pixels(out,outputs[n],w,h,pixels,config.disk_mib)&&!shared)
                 throw std::runtime_error("Cannot publish frame within the disk budget");
         }else{
+            if(keep_alpha)throw std::invalid_argument("No transparent layer surface");
             auto image=plan.render_frame(frames[n],[&](const fs::path& p,auto bytes){used.push_back(source_identity(p,fingerprint(bytes)));},
                                          {},lookup,parallel);
             if(used!=wanted)throw std::runtime_error("Exposure changed while rendering");
@@ -431,7 +435,7 @@ struct View {
 };
 static bool prepare_one_cel(const fs::path& path, const fs::path& out,
                             const fs::path& prefs,
-                            const RenderSettings& config) {
+                            const RenderSettings& config, WCHAR published[MAX_PATH]) {
   const auto source = retas::read_file(path);
   const auto id = source_identity(path, fingerprint(source));
   const auto page = retas::decode_cel_base(source);
@@ -452,6 +456,8 @@ static bool prepare_one_cel(const fs::path& path, const fs::path& out,
                                     height, context));
   warm_native_preview(out.c_str(), source.data(), source.size(),
                       config.disk_mib);
+  if(output.native().size()>=MAX_PATH)return false;
+  wcscpy(published,output.c_str());
   if (read_drawing(output, width, height))
     return true;
   retas::ScoreMotionCheckSession plan(width, height, settings, {path}, false);
@@ -461,8 +467,7 @@ static bool prepare_one_cel(const fs::path& path, const fs::path& out,
   });
   if (cel.missing)
     return false;
-  save_drawing(out, output, cel, config.disk_mib);
-  return fs::exists(output);
+  return save_drawing(out, output, cel, config.disk_mib);
 }
 static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSettings& config){
     wchar_t name[100];ipc_name(name,parent,session,L"ctl");View ctl(name,FILE_MAP_ALL_ACCESS,sizeof(MotionRequest));
@@ -481,7 +486,7 @@ static bool service(DWORD parent,DWORD session,RenderPool& pool,const RenderSett
                   !wmemchr(r.preferences, 0, MAX_PATH))
                 throw std::runtime_error("Invalid cel source");
               r.success =
-                  prepare_one_cel(r.sheet, r.cache, r.preferences, config);
+                  prepare_one_cel(r.sheet, r.cache, r.preferences, config, r.sources[0]);
             } else if (r.command == MotionSaved) {
               if (!wmemchr(r.sheet, 0, MAX_PATH) ||
                   !wmemchr(r.preferences, 0, MAX_PATH))

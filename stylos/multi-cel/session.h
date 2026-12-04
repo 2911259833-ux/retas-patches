@@ -6,11 +6,20 @@
 #include "../../retas-devkit/cel_canvas.h"
 #include "../../retas-devkit/reference_render.h"
 #include "native.h"
+#include "../../retas-devkit/timeline_canvas.h"
+#include "../light-table-edit/paging.h"
+
+static const RetasHost* step_services;
+static RetasTimelineStep timeline_step;
+static void WINAPI install_timeline_step(RetasTimelineStep step) {
+  timeline_step = step;
+}
 
 typedef struct CelRow {
   struct CelRow *next, *draw_next;
   DWORD cookie, source, size;
   SIZE_T document_bytes;
+  ULONGLONG last_document_use;
   BOOL admitted;
   BOOL selected, visible, removed, manual_visible, registered;
   DWORD live_version;
@@ -26,8 +35,8 @@ typedef struct CelRow {
   int width, height, cursor;
   void* history_item;
   BYTE* painted_doc;
-  FILETIME stamp;
-  BOOL preview_attempted;
+  FILETIME stamp, visited_stamp;
+  BOOL visited, preview_attempted;
   DWORD paint_revision;
   WCHAR path[MAX_PATH];
 } CelRow;
@@ -38,7 +47,7 @@ typedef struct RetiredReference {
 typedef struct Canvas {
   struct Canvas* next;
   RetasCanvasInfo info;
-  CelRow *rows, *primary, *anchor;
+  CelRow *rows, *primary, *anchor, *switch_target;
   DWORD stroke_revision, last_input, revision;
   BOOL switching, pending_single, repaint_pending;
   // One previously displayed native reference, detached on a return drag.
@@ -144,6 +153,12 @@ static void primary(Canvas* c, CelRow* r) {
   }
   c->primary = r;
   if (!c->info.inspecting) {
+    // A drawing actually opened by the editor also satisfies an automatic
+    // preload. Keep this identity when its idle native document is evicted.
+    WIN32_FILE_ATTRIBUTE_DATA attr;
+    r->visited = GetFileAttributesExW(r->path, GetFileExInfoStandard, &attr);
+    if (r->visited)
+      r->visited_stamp = attr.ftLastWriteTime;
     r->selected = TRUE;
   }
   if (!c->info.inspecting) {
@@ -155,8 +170,9 @@ static void primary(Canvas* c, CelRow* r) {
 }
 static void refresh_canvas(Canvas*);
 static BOOL switch_prepared(Canvas*, CelRow*);
+static void trim_idle_documents(void);
 static void release_row(CelRow*);
-static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
+static BOOL WINAPI select_from_palette(DWORD id, const WCHAR* path, HWND palette) {
   Canvas* c = find_canvas(id);
   CelRow* r = c ? find_row(c, path) : NULL;
   if (!r || r->removed || c->switching) {
@@ -170,13 +186,15 @@ static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
     }
     return TRUE;
   }
-  if (GetCapture()) {
+  HWND capture = GetCapture();
+  if (capture && capture != palette) {
     wcscpy(c->pending, r->path);
     c->pending_single = FALSE;
     return FALSE;
   }
   HWND window = c->info.window;
   c->switching = TRUE;
+  c->switch_target=r;
   BYTE* old = cel_doc(cel_window(window));
   BOOL dirty = old && ((int(CELCALL*)(void*))(*(void***)old)[14])(old);
   WCHAR previous[MAX_PATH];
@@ -194,6 +212,7 @@ static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
   if (!c) {
     return FALSE;
   }
+  c->switch_target=NULL;
   c->switching = FALSE;
   if (ok && dirty) {
     for (Canvas* other = canvases; other; other = other->next) {
@@ -221,8 +240,12 @@ static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
       c->repaint_pending = PostMessageW(window, repaint_message, id, 0);
     }
     InvalidateRect(window, NULL, FALSE);
+    trim_idle_documents();
   }
   return ok;
+}
+static BOOL WINAPI select_row(DWORD id, const WCHAR* path) {
+  return select_from_palette(id,path,NULL);
 }
 static BOOL ordinary(const CelRow* r) {
   return r && !r->removed && !(r->source & CelLightTable);
@@ -232,9 +255,23 @@ static BOOL WINAPI step_row(DWORD id, int direction) {
   if (!c || !direction || !c->primary) {
     return FALSE;
   }
+  RetasTimelineStep light_step =
+      step_services ? step_services->service("retas.step-light-page.v1") : NULL;
+  if (light_step && light_step(id, direction))
+    return TRUE;
+  if (!light_step && step_services) {
+    const RetasLightPaging* paging = step_services->service(RETAS_LIGHT_PAGING);
+    if (paging && paging->active() == id) {
+      PostMessageW(c->info.window, WM_KEYDOWN,
+                   direction < 0 ? VK_PRIOR : VK_NEXT, 1);
+      return TRUE;
+    }
+  }
   if (c->info.inspecting) {
     return FALSE;
   }
+  if (timeline_step && timeline_step(id, direction))
+    return TRUE;
   CelRow *first = NULL, *last = NULL, *previous = NULL, *next = NULL;
   BOOL passed = FALSE;
   for (CelRow* r = c->rows; r; r = r->next) {
@@ -279,7 +316,7 @@ static void discard(Canvas* c, CelRow* r) {
   release_row(r);
   free(r->thumbnail);
   r->thumbnail = NULL;
-  r->admitted = FALSE;
+  r->admitted = r->visited = FALSE;
   r->document_bytes = 0;
   r->size = 0;
   r->selected = FALSE;
@@ -346,9 +383,16 @@ static CelRow* by_cookie(DWORD id, DWORD cookie) {
 }
 static BOOL WINAPI loaded(DWORD id, DWORD cookie) {
   CelRow* r = by_cookie(id, cookie);
-  return r && r->admitted;
+  if (!r)
+    return FALSE;
+  if (r->admitted)
+    return TRUE;
+  WIN32_FILE_ATTRIBUTE_DATA attr;
+  return r->visited &&
+         GetFileAttributesExW(r->path, GetFileExInfoStandard, &attr) &&
+         !CompareFileTime(&attr.ftLastWriteTime, &r->visited_stamp);
 }
-static RetasCelAdmission prepare_admission(Canvas*, CelRow*);
+static RetasCelAdmission prepare_admission(Canvas*, CelRow*, BOOL);
 static RetasCelAdmission WINAPI
 accept_file(DWORD id, DWORD cookie, BYTE* file, DWORD size,
             const RetasCelThumbnail* thumbnail) {
@@ -363,7 +407,10 @@ accept_file(DWORD id, DWORD cookie, BYTE* file, DWORD size,
       (GetQueueStatus(QS_INPUT) >> 16)) {
     return CelBusy;
   }
-  RetasCelAdmission status = prepare_admission(c, r);
+  RetasCelAdmission status =
+      prepare_admission(c, r,
+                        thumbnail && thumbnail->width && thumbnail->height &&
+                            thumbnail->width <= 128 && thumbnail->height <= 96);
   if (status != CelAccepted) {
     return status;
   }

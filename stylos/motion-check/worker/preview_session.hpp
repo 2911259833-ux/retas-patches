@@ -129,8 +129,11 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
     InterlockedExchange(&r.state, PreviewReady);
     if (WaitForSingleObject(go.value, INFINITE) != WAIT_OBJECT_0)
       return 2;
+    preview_object(name, parent, serial, exporting, L"editing");
+    View edit_view(name, FILE_MAP_ALL_ACCESS, sizeof(TimelinePreview));
+    auto* edit = static_cast<TimelinePreview*>(edit_view.ptr);
     auto config = render_settings();
-    if (exporting) {
+    if (exporting || (edit && r.memory_mib)) {
       config.threads = r.threads;
       config.memory_mib = r.memory_mib;
       config.disk_mib = r.disk_mib;
@@ -147,6 +150,9 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
                               unsigned(config.memory_mib) / 128)));
     std::array<std::unique_ptr<PreviewPlan>, 2> banks;
     std::unique_ptr<PreviewPlan> full;
+    int column_index[2][PreviewLayers]{};
+    if (edit)
+      settings.show_all = 1;
     if (exporting) {
       full = make_preview_plan(doc, *project.cut_folder(), settings);
       const auto size = full->unscaled_size();
@@ -156,11 +162,18 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
       // Enable every column only in our private copy, including columns
       // initially hidden in Stylos.
       auto copy = sheet;
-      for (auto* rows : {&copy.primary_layers, &copy.derived_layers})
-        for (auto& row : *rows)
-          row.field = 1;
+      for (int bank = 0; bank < 2; ++bank) {
+        auto& rows = bank ? copy.derived_layers : copy.primary_layers;
+        int compact = 0;
+        for (int i = 0; i < r.layers; ++i) {
+          rows[i].field = !edit || (bank == edit->bank && edit->included[i]);
+          column_index[bank][i] = rows[i].field ? compact++ : -1;
+        }
+      }
       retas::ScoreDocument all(std::move(copy));
       for (int b = 0; b < 2; ++b) {
+        if (edit && b != edit->bank)
+          continue;
         auto visual = settings;
         visual.show_score_layer = WORD(b + 1);
         banks[b] = make_preview_plan(all, *project.cut_folder(), visual);
@@ -210,6 +223,10 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
     std::vector<fs::path> previous;
     int previous_bank = -1;
     bool previous_missing = false;
+    preview_object(name, parent, serial, exporting, L"onions");
+    View skins_view(name, FILE_MAP_READ, sizeof(TimelineSkins));
+    auto* skins = static_cast<const TimelineSkins*>(skins_view.ptr);
+    Handle published[3];
     for (int n = 0;; ++n) {
       LONG request = InterlockedCompareExchange(&r.request, 0, 0);
       int frame = exporting ? n : r.frame;
@@ -227,7 +244,9 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
             if (!r.selected[b * r.layers + l])
               continue;
             selected[b] = true;
-            auto p = banks[b]->column_path(frame, l);
+            if (!banks[b] || column_index[b][l] < 0)
+              continue;
+            auto p = banks[b]->column_path(frame, column_index[b][l]);
             if (p && p->empty())
               missing = true;
             else if (p)
@@ -248,6 +267,106 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
       bool changed = dw != last_width || dh != last_height ||
                      paths != previous || missing != previous_missing ||
                      previous_bank != visual.show_score_layer;
+      if (edit && edit->interactive) {
+        edit->groups = edit->failed = 0;
+        try {
+          int bank = edit->bank;
+          if (bank < 0 || bank > 1 || edit->split < 0 ||
+              edit->split >= r.layers)
+            throw std::invalid_argument("Invalid editing track");
+          visual.show_score_layer = WORD(bank + 1);
+          visual.background = 0xffffff;
+          for (unsigned side = 0; side < 2; ++side) {
+            std::vector<fs::path> group;
+            for (int l = r.layers - 1; l >= 0; --l) {
+              if (!r.selected[bank * r.layers + l] || l == edit->split ||
+                  unsigned(l > edit->split) != side)
+                continue;
+              auto path =
+                  banks[bank]->column_path(frame, column_index[bank][l]);
+              if (path && !path->empty())
+                group.push_back(*path);
+            }
+            if (group.empty())
+              continue;
+            timeline_surface_name(name, parent, serial, request, side);
+            if (published[side].value)
+              CloseHandle(published[side].value);
+            published[side].value =
+                CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+                                   PAGE_READWRITE, 0, DWORD(bytes), name);
+            Surface target{published[side].value
+                               ? MapViewOfFile(published[side].value,
+                                               FILE_MAP_WRITE, 0, 0, bytes)
+                               : nullptr};
+            if (!target.bits)
+              throw std::bad_alloc();
+            PreviewPlan one(r.width, r.height, visual, group, false);
+            if (render_plan(one, cache, context, config, pool, nullptr,
+                            static_cast<BYTE*>(target.bits), nullptr, {},
+                            nullptr, 100, nullptr, &drawings, side == 1)
+                    .fallback)
+              throw std::runtime_error("Cannot render editing layer");
+            edit->groups |= 1 << side;
+          }
+          if (skins && skins->count) {
+            if (skins->count > 20)
+              throw std::invalid_argument("Invalid onion count");
+            timeline_surface_name(name, parent, serial, request, 2);
+            if (published[2].value)
+              CloseHandle(published[2].value);
+            published[2].value =
+                CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+                                   PAGE_READWRITE, 0, DWORD(bytes), name);
+            Surface surface{published[2].value
+                                ? MapViewOfFile(published[2].value,
+                                                FILE_MAP_WRITE, 0, 0, bytes)
+                                : nullptr};
+            if (!surface.bits)
+              throw std::bad_alloc();
+            auto* tint = static_cast<BYTE*>(surface.bits);
+            memset(tint, 255, bytes);
+            for (unsigned i = 0; i < skins->count; ++i) {
+              const auto& skin = skins->items[i];
+              if (!wmemchr(skin.path, 0, MAX_PATH) || skin.opacity > 255)
+                continue;
+              PreviewPlan one(r.width, r.height, visual, {fs::path(skin.path)},
+                              false);
+              if (render_plan(one, cache, context, config, pool, nullptr,
+                              pixels, nullptr, {}, nullptr, 100, nullptr,
+                              &drawings, true)
+                      .fallback)
+                continue;
+              pool.parallel((r.height + 63) / 64, [&](size_t band) {
+                size_t start = band * 64 * r.width * 4;
+                size_t end = std::min(bytes, start + size_t(64) * r.width * 4);
+                for (size_t k = start; k < end; k += 4) {
+                  unsigned alpha = pixels[k + 3] * skin.opacity / 255;
+                  if (!alpha)
+                    continue;
+                  for (int ch = 0; ch < 3; ++ch) {
+                    unsigned color = (skin.color >> (8 * ch)) & 255;
+                    tint[k + ch] = BYTE(
+                        tint[k + ch] * (65025 - alpha * (255 - color)) / 65025);
+                  }
+                }
+              });
+            }
+            edit->groups |= 4;
+            // Onion masks use the worker scratch surface, so the next warm
+            // request must restore its pixels even on a held exposure.
+            previous_bank = -1;
+          }
+        } catch (const std::exception&) {
+          edit->failed = 1;
+        }
+        InterlockedExchange(&r.response, request);
+        if (WaitForSingleObject(go.value, INFINITE) != WAIT_OBJECT_0)
+          return 2;
+        continue;
+      }
+      if (edit)
+        edit->failed = 0;
       if (changed) {
         DisplayFrame display{dw, dh};
         const bool reduce = dw != r.width || dh != r.height;
@@ -259,8 +378,11 @@ static int preview_session(DWORD parent, DWORD serial, DWORD exporting) {
                                pixels, nullptr, {}, nullptr, 100,
                                reduce ? &display : nullptr, &drawings)
                        .fallback) {
-          throw std::runtime_error("Cannot render exposure " +
-                                   std::to_string(frame + 1));
+          if (edit)
+            edit->failed = 1;
+          else
+            throw std::runtime_error("Cannot render exposure " +
+                                     std::to_string(frame + 1));
         }
         if (reduce && !display.ready &&
             scale_frame(pixels, r.width, r.height, pixels, dw, dh)) {

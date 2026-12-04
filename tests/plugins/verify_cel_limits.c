@@ -48,6 +48,19 @@ int wmain(int argc, WCHAR** argv) {
                                                 << 20) == expected[i][bits]);
     }
   }
+  RetasCanvasInfo info = {0};
+  wcscpy(info.active,L"C:\\cut\\A\\0002.dga");
+  Batch automatic={.automatic=TRUE};
+  wcscpy(automatic.origin_path,L"C:\\cut\\A\\0001.dga");
+  config.whole=TRUE;
+  assert(still_current(&automatic,&info));
+  config.whole=FALSE;
+  assert(!still_current(&automatic,&info));
+  config.whole=TRUE;
+  wcscpy(info.active,L"C:\\cut\\A_go\\0001.dga");
+  assert(!still_current(&automatic,&info));
+  automatic.automatic=FALSE;
+  assert(still_current(&automatic,&info));
   HINSTANCE inst = GetModuleHandleW(NULL);
   WNDCLASSW wc = {.hInstance = inst,
                   .lpfnWndProc = receiver,
