@@ -3,7 +3,7 @@
   "host": "stylos-2.6.0-x86",
   "id": "line-selection",
   "name": "线条选中",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "module": "module.dll",
   "settings": "线条选中",
   "tags": [

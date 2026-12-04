@@ -57,7 +57,8 @@ Plane plane(std::uint32_t id,Reader r,bool preview){
     if(!plane_families.contains(id)){p.opaque=true;p.opaque_record=r.rest();return p;}
     p.common=common(r.section());p.specific=r.section().rest();p.suffix=r.rest();
     if(raster_families.contains(id)){
-        Reader payload(p.specific);p.raster=decode_offscreen(payload);
+        Reader payload(p.specific);
+        p.raster=preview ? decode_offscreen_for_preview(payload,p.common.resolution) : decode_offscreen(payload);
         auto& im=*p.raster;
         // Imported images can retain the offscreen allocator's DPI even though
         // Stylos places the pixels at the plane DPI. Only normalize a render copy.

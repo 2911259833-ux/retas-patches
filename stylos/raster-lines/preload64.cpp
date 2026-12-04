@@ -3,8 +3,9 @@
 
 #include "cache.hpp"
 #include "retas/cel_preview_decode.hpp"
+#include "retas/batch_image_codec.hpp"
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 5)
+  if (argc != 5 && argc != 6)
     return 2;
   try {
     unsigned long size = std::stoul(argv[2]);
@@ -16,7 +17,16 @@ int wmain(int argc, wchar_t** argv) {
     auto p = (const uint8_t*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, size);
     if (!p)
       return 2;
-    auto doc = retas::decode_cel_for_preview({p, size});
+    std::string ext = argc == 6 ? std::filesystem::path(argv[5]).string() : "cel";
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    std::span<const uint8_t> bytes{p, size};
+    auto doc = [&] {
+      if (ext == "cel" || ext == "dga") return retas::decode_cel_for_preview(bytes);
+      auto codecs = retas::default_batch_image_codecs();
+      auto codec = codecs.find(ext);
+      if (!codec || !codec->decode) throw std::runtime_error("Unsupported source image");
+      return codec->decode(ext, bytes, {}).data;
+    }();
     UnmapViewOfFile(p);
     CloseHandle(map);
     for (auto& layer : doc.layers)

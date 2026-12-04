@@ -3,6 +3,7 @@
 
 #include "../../retas-devkit/background_tasks.h"
 #include "../../retas-devkit/cel_canvas.h"
+#include "../../retas-devkit/cel_file_types.h"
 
 typedef struct Pending {
   struct Pending* next;
@@ -14,6 +15,7 @@ typedef struct Pending {
 static Pending* queue;
 static const RetasBackgroundTasks* scheduler;
 static BOOL(WINAPI* loading)(void);
+static const RetasCelCanvas* canvases;
 static WCHAR helper[MAX_PATH];
 static DWORD sequence;
 static HWND mailbox;
@@ -57,14 +59,19 @@ static BOOL raster_layers(const BYTE* p, DWORD size) {
   }
   return FALSE;
 }
-static void WINAPI admitted(const WCHAR* path, HANDLE loaded) {
+static BOOL raster_enabled(void) {
   DWORD enabled = 1, len = 4;
   RegGetValueW(HKEY_CURRENT_USER, L"Software\\RETAS\\Stylos\\LineSelection",
                L"Raster", RRF_RT_REG_DWORD, NULL, &enabled, &len);
-  if (!enabled)
-    return;
-  const WCHAR* ext = wcsrchr(path, L'.');
-  if (!ext || (_wcsicmp(ext, L".cel") && _wcsicmp(ext, L".dga")))
+  return enabled != 0;
+}
+static DWORD enqueue_recognition(void) {
+  DWORD ticket = scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1, 1, 0, 1);
+  if (ticket && loading()) scheduler->set_ready(ticket, FALSE);
+  return ticket;
+}
+static void WINAPI admitted(const WCHAR* path, HANDLE loaded) {
+  if (!canvas_file(path) || !raster_enabled())
     return;
   HANDLE file = loaded ? loaded
                        : CreateFileW(path, GENERIC_READ,
@@ -89,15 +96,14 @@ static void WINAPI admitted(const WCHAR* path, HANDLE loaded) {
   swprintf(p->map_name, 96, L"Local\\StylosCelLines-%lu-%lu-%lu",
            GetCurrentProcessId(), GetTickCount(), ++sequence);
   p->mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, p->map_name);
-  const BYTE* view =
-      p->mapping ? MapViewOfFile(p->mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
-  BOOL raster = view && raster_layers(view, info.nFileSizeLow);
-  if (view)
-    UnmapViewOfFile(view);
-  if (raster)
-    p->ticket =
-        scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1, 1, 0, 1);
+  BOOL raster = p->mapping != NULL;
+  if (raster && cel_file(path)) {
+    const BYTE* view = MapViewOfFile(p->mapping, FILE_MAP_READ, 0, 0, 0);
+    raster = view && raster_layers(view, info.nFileSizeLow);
+    if (view) UnmapViewOfFile(view);
+  }
   if (raster) {
+    p->ticket = enqueue_recognition();
     wcscpy(p->method, method);
     wcscpy(p->path, path);
     p->identity = info;
@@ -117,8 +123,9 @@ done:
 }
 static BOOL launch_preload(Pending* p) {
   WCHAR cmd[4 * MAX_PATH + 160];
-  swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" \"%ls\" %lu \"%ls\" \"%ls\"", helper,
-           p->map_name, p->size, p->method, cache_dir);
+  const WCHAR* ext = wcsrchr(p->path, L'.');
+  swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" \"%ls\" %lu \"%ls\" \"%ls\" %ls", helper,
+           p->map_name, p->size, p->method, cache_dir, ext + 1);
   STARTUPINFOW si = {sizeof(si)};
   PROCESS_INFORMATION pi = {0};
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {0};
@@ -141,34 +148,54 @@ static BOOL launch_preload(Pending* p) {
   return ok;
 }
 static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
+  // The loader may already have announced this canvas while recognition was off.
+  static DWORD last_check;
+  static BOOL enabled = TRUE;
+  if (time - last_check >= 500) {
+    last_check = time;
+    BOOL now = raster_enabled();
+    RetasCanvasInfo info;
+    if (now && !enabled && canvases && canvases->active(&info)) {
+      admitted(info.active, NULL);
+      RetasCanvasRow row;
+      for (unsigned i = 0; canvases->row(info.id, i, &row); ++i)
+        if (_wcsicmp(row.path, info.active) && canvases->loaded(info.id, row.cookie))
+          admitted(row.path, NULL);
+    }
+    enabled = now;
+  }
+  BOOL busy = loading();
   for (Pending** link = &queue; *link;) {
     Pending* p = *link;
     if (!p->ticket) {
-      p->ticket =
-          scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1, 1, 0, 1);
+      p->ticket = enqueue_recognition();
       if (!p->ticket)
         break;
     }
     TaskState s = scheduler->acquire(p->ticket, NULL);
-    if (s != TaskStopping && s != TaskCancelled) {
+    if (s != TaskStopping && s != TaskCancelled && enabled) {
       // A newly admitted load can require the whole memory pool. Release
       // a running inference grant so the interactive load can start.
-      if (loading() && p->process) {
+      if (busy && p->job && WaitForSingleObject(p->process, 0) == WAIT_TIMEOUT) {
         CloseHandle(p->job);
         p->job = NULL;
+      }
+      if (p->process && !p->job) {
+        if (WaitForSingleObject(p->process, 0) == WAIT_TIMEOUT) {
+          link = &p->next;
+          continue;
+        }
         CloseHandle(p->process);
         p->process = NULL;
-        scheduler->finish(p->ticket, TaskCancelled);
-        scheduler->release(p->ticket);
-        p->ticket = scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1,
-                                       1, 0, 1);
-        link = &p->next;
-        continue;
-      } else if (loading()) {
+        scheduler->set_ready(p->ticket, FALSE);
+      }
+      if (busy && !p->process) {
+        scheduler->set_ready(p->ticket, FALSE);
         link = &p->next;
         continue;
       } else if (!p->process) {
         TaskBudget budget;
+        scheduler->set_ready(p->ticket, TRUE);
         s = scheduler->acquire(p->ticket, &budget);
         if (s == TaskGranted) {
           if (launch_preload(p)) {
@@ -209,6 +236,7 @@ static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
 static BOOL init_preload(const RetasHost* host) {
   scheduler = host->service(RETAS_BACKGROUND_TASKS);
   loading = host->service(RETAS_CEL_LOADING);
+  canvases = host->service(RETAS_CEL_CANVAS);
   RetasSubscribeCelLoaded subscribe = host->service(RETAS_CEL_LOADED);
   RetasRegisterBackgroundProvider reg =
       host->service(RETAS_BACKGROUND_PROVIDER);
