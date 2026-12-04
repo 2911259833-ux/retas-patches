@@ -35,7 +35,7 @@ foreach(lib IN ITEMS highs ncnn)
   find_library(${lib}_path NAMES ${lib} REQUIRED)
 endforeach()
 file(GLOB algorithm "${pv}/src/*.cpp")
-list(FILTER algorithm EXCLUDE REGEX "/(main|mainwindow|imagequiverviewer|MyScrollArea|chopThisCurve|GraphToTracing|OrientRoots|ExportSVG|distanceGraph|FrameFieldFlow|TopologyOptimizer)\\.cpp$")
+list(FILTER algorithm EXCLUDE REGEX "/(main|mainwindow|imagequiverviewer|MyScrollArea|chopThisCurve|GraphToTracing|OrientRoots|ExportSVG|distanceGraph|FrameFieldFlow|TopologyOptimizer|Coverage)\\.cpp$")
 file(READ "${pv}/src/main.cpp" flow_main)
 string(FIND "${flow_main}" "int main(int argc" entry)
 if(entry LESS 1)
@@ -65,9 +65,34 @@ endif()
 string(REPLACE "${reference_query}"
   "nearby_active_points(reebGraph, pts, origMask, nComponents, vertexToComponent, allRoots)"
   topology_source "${topology_source}")
+# Temporary shortest-path roots have no archived cluster ID. Predecessor
+# and distance arrays are sized and read by the graph's dense descriptors.
+string(REPLACE "get(&Cluster::clusterIdx," "get(boost::vertex_index,"
+       topology_source "${topology_source}")
+string(REPLACE "do { // process each component in the queue"
+       "while (!componentsToProcess.empty()) {" topology_source "${topology_source}")
+string(REPLACE "} while (!componentsToProcess.empty());" "}"
+       topology_source "${topology_source}")
+# A junction search consumes a chain endpoint before removing that chain.
+foreach(endpoint IN ITEMS first second)
+  string(REPLACE
+    "basicChains.erase(basicChains.begin() + i);\n                needToCover.erase(basicChains[i].${endpoint});"
+    "needToCover.erase(basicChains[i].${endpoint});\n                basicChains.erase(basicChains.begin() + i);"
+    topology_source "${topology_source}")
+endforeach()
+string(REPLACE "}\n/**\n * This function finds the labeled point id"
+               "    return false;\n}\n/**\n * This function finds the labeled point id"
+               topology_source "${topology_source}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/topology_optimized.cpp"
   CONTENT "#include \"stdafx.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/components.h\"\n@topology_source@" @ONLY)
+file(READ "${pv}/src/Coverage.cpp" coverage_source)
+# Width disks around border strokes may reach outside the padded raster.
+string(REPLACE "mask.at<uchar>(i, j) != 0"
+  "i >= 0 && i < mask.rows && j >= 0 && j < mask.cols && mask.at<uchar>(i, j) != 0"
+  coverage_source "${coverage_source}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/coverage_clipped.cpp" CONTENT "@coverage_source@" @ONLY)
 add_executable(StylosPolyvectorFlow64 "${CMAKE_CURRENT_BINARY_DIR}/topology_optimized.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/coverage_clipped.cpp"
     main.cpp flow.cpp smoothing.cpp components.cpp distances.cpp ${algorithm} "${compat}/gurobi/gurobi_shim.cpp")
 target_compile_features(StylosPolyvectorFlow64 PRIVATE cxx_std_17)
 target_compile_definitions(StylosPolyvectorFlow64 PRIVATE NDEBUG NOMINMAX _USE_MATH_DEFINES)
