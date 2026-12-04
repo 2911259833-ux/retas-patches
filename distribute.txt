@@ -13,6 +13,10 @@ hold-rotate-eraser : on
 rotation-shortcuts : on
 hover-plane-picker : on
 slide-fill : on
+line-selection : on
+raster-lines : on
+raster-deep-sketch : off
+raster-involution : off
 shortcut-backup : on
 extended-shortcuts : on
 multiple-instances : on

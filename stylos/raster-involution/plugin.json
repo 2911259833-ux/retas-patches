@@ -1,0 +1,21 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "raster-involution",
+  "name": "Stroke Vectorization · Involution Prediction",
+  "version": "0.1.0",
+  "module": "module.dll",
+  "tags": [
+    "作画",
+    "线条识别"
+  ],
+  "requires": [
+    {
+      "id": "raster-lines"
+    }
+  ],
+  "files": [
+    "StylosInvolution64.exe",
+    "StylosInvolution64.py"
+  ]
+}

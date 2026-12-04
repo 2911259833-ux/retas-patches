@@ -120,6 +120,15 @@ static BYTE* layer_of(BYTE* view) {
 static BYTE* WINAPI selected(BYTE* view) {
   return view ? current_tool() : NULL;
 }
+static const RetasLineTool* line_tool(void) {
+  static const RetasLineTool* service;
+  if (!service && runtime) service = runtime->service(RETAS_LINE_TOOL);
+  return service;
+}
+static DWORD tool_id(BYTE* view) {
+  const RetasLineTool* lines = line_tool();
+  return lines && lines->active(view) ? RETAS_LINE_TOOL_ID : num(current_tool(), 0x10);
+}
 static DWORD WINAPI resolve(BYTE* view, UINT mask) {
   // The digit chord still resolves with its original modifiers. Every tool
   // consumer sees only the modifiers left available for the drawing gesture.
@@ -127,7 +136,7 @@ static DWORD WINAPI resolve(BYTE* view, UINT mask) {
     mask &= ~claimed(view);
   if (!view || !mask || mask > 31 || editing)
     return ModNative;
-  DWORD a = active_effect(&live, num(current_tool(), 0x10),
+  DWORD a = active_effect(&live, tool_id(view),
                           num(layer_of(view), 0x24), mask);
   return (a == ModBrush && !hasBrush) || (a == ModRotate && !hasRotate) ||
                  (a == ModDragZoom && !hasDragZoom)
@@ -164,6 +173,21 @@ static void WINAPI available(DWORD a) {
       live.rules[live.count++] = (Rule){priorTools[i], 0, mask, ModRotate};
   }
 }
+static BOOL line_gesture(DWORD action) {
+  return action == ModLineDraw || action == ModLineToggle || action == ModLineDrawToggle;
+}
+// Existing canvas plugins (including hold-rotate) use a non-native result
+// to redraw their native cursor. Only the line service owns these gestures.
+static DWORD WINAPI resolve_native_cursor_action(BYTE* view, UINT mask) {
+  DWORD action = resolve(view, mask);
+  if (line_gesture(action)) {
+    const RetasLineTool* owner = line_tool();
+    if (owner && owner->active(view)) return ModNative;
+  }
+  return action;
+}
+static const RetasModifiers native_service = {resolve_native_cursor_action, flags, selected,
+                                              available, physical};
 static const RetasModifiers service = {resolve, flags, selected, available,
                                        physical};
 
@@ -172,7 +196,7 @@ static const RetasModifiers service = {resolve, flags, selected, available,
 static BYTE* __fastcall canvas_tool(BYTE* m) {
   BYTE* view = active_view();
   DWORD a = resolve(view, physical());
-  if (a > ModDragZoom && a != Hand && view && layer_of(view)) {
+  if (a > ModLineDrawToggle && a != RETAS_LINE_TOOL_ID && a != Hand && view && layer_of(view)) {
     BYTE* tool = ((Lookup)(image + 0x131e40))(m, a);
     if (tool && ((Eligible)ptr(ptr(tool, 0), 0x18))(tool, view))
       return tool;
@@ -425,6 +449,11 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
 // hold-rotate. Never enter a tool's drag or hover action to refresh an icon.
 static HWND cursor_canvas, watched_canvas;
 static BYTE* cursor_tool;
+static void hide_tool_cursor(BYTE* tool) {
+  BYTE* cursor = ptr(tool, 0x58);
+  if (cursor)
+    ((void(__thiscall*)(BYTE*))(image + 0x719b0))(cursor);
+}
 static BOOL refresh_managed_cursor(HWND w, BOOL force) {
   UINT mask = physical();
   if ((!mask && w != cursor_canvas) || GetCapture())
@@ -439,6 +468,21 @@ static BOOL refresh_managed_cursor(HWND w, BOOL force) {
   if (hit != w && !IsChild(w, hit))
     return FALSE;
   DWORD action = resolve(view, mask);
+  RetasLineCursor line_cursor = (RetasLineCursor)runtime->service(RETAS_LINE_CURSOR);
+  if (line_cursor && line_cursor(view)) {
+    if (force || cursor_canvas == w) {
+      // Stylos can leave its software brush outline at the last canvas packet.
+      BYTE* selected_tool = current_tool();
+      if (num(selected_tool, 0x10) == Pen) {
+        HCURSOR pane_cursor = GetCursor();
+        hide_tool_cursor(selected_tool);
+        SetCursor(pane_cursor);
+      }
+    }
+    cursor_canvas = NULL;
+    cursor_tool = NULL;
+    return TRUE;
+  }
   if (action == ModRotate) {
     // Hold-rotate also knows about pending shapes and the eraser end of the
     // pen.
@@ -462,8 +506,8 @@ static BOOL refresh_managed_cursor(HWND w, BOOL force) {
   if (force || w != cursor_canvas || tool != cursor_tool)
     *(DWORD*)(tool + 0x48) = UINT32_MAX;
   BYTE* selected_tool = current_tool();
-  if (tool != selected_tool && ptr(selected_tool, 0x58))
-    ((void(__thiscall*)(BYTE*))(image + 0x719b0))(ptr(selected_tool, 0x58));
+  if (tool != selected_tool)
+    hide_tool_cursor(selected_tool);
   ((Cursor)(image + 0x131920))(tool, view, &packet);
   cursor_canvas = action == ModNative ? NULL : w;
   cursor_tool = cursor_canvas ? tool : NULL;
@@ -593,7 +637,9 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   RetasToolShortcut shortcut = {SettingsCommand, L"修饰键设置", read_key,
                                 valid_key,       save_key,      0x759};
   if (!keys || !keys->control(&shortcut, open_command) ||
-      !h->provide(RETAS_MODIFIERS, (void*)&service) ||
+      !h->provide(RETAS_MODIFIERS, (void*)&native_service) ||
+      !h->provide(RETAS_LINE_MODIFIERS, (void*)&service) ||
+      !h->provide(RETAS_LINE_GESTURE_MODIFIERS, (void*)&service) ||
       !h->provide(RETAS_SPACE_MODIFIER, (void*)space_enabled) ||
       !h->provide(RETAS_BRUSH_OPTIONS_SAVE, (void*)save_brush_options) ||
       !install())

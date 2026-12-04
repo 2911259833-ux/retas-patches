@@ -1,0 +1,27 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "raster-lines",
+  "name": "位图线条识别",
+  "version": "0.3.1",
+  "module": "module.dll",
+  "settings": "位图线条识别",
+  "requires": [
+    {
+      "id": "cel-preload",
+      "ranges": [
+        {
+          "minimum": "1.1.0"
+        }
+      ]
+    }
+  ],
+  "files": [
+    "StylosRasterCel64.exe"
+  ],
+  "tags": [
+    "作画",
+    "线条识别",
+    "后台任务"
+  ]
+}

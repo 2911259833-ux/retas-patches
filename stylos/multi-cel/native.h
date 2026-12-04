@@ -63,24 +63,7 @@ static BOOL cel_path(BYTE* window, WCHAR out[MAX_PATH]) {
   BYTE* doc = cel_doc(window);
   return doc && to_wide((NativePath*)(doc + 16), out);
 }
-static BOOL cel_file(const WCHAR* path) {
-  const WCHAR* ext = wcsrchr(path, L'.');
-  return ext && (!_wcsicmp(ext, L".cel") || !_wcsicmp(ext, L".dga"));
-}
-static BOOL canvas_file(const WCHAR* path) {
-  const WCHAR* ext = wcsrchr(path, L'.');
-  static const WCHAR* const images[] = {L".jpg", L".jpeg", L".png", L".bmp",
-                                        L".tif", L".tiff", L".tga"};
-  if (cel_file(path)) {
-    return TRUE;
-  }
-  for (unsigned i = 0; ext && i < ARRAYSIZE(images); ++i) {
-    if (!_wcsicmp(ext, images[i])) {
-      return TRUE;
-    }
-  }
-  return FALSE;
-}
+#include "../../retas-devkit/cel_file_types.h"
 static int sequence_entry(BYTE* list, int index, WCHAR out[MAX_PATH]) {
   int n = list ? *(int*)(list + 0x20) : 0;
   if (n < 0 || n > 1000000) {

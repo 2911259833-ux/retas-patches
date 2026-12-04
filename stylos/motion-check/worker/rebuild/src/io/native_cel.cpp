@@ -1,4 +1,6 @@
-#include "retas/document.hpp"
+#include "retas/cel_preview_decode.hpp"
+#include "retas/cel_layer_record.hpp"
+#include <cmath>
 #include "native_vector_canonical.hpp"
 #include "../core/native_storage.hpp"
 #include "../core/vector_line_output.hpp"
@@ -51,13 +53,18 @@ int collection_count(std::size_t size){
     if(size>static_cast<std::size_t>(std::numeric_limits<int>::max()))throw std::length_error("Native collection exceeds signed 32-bit count");
     return static_cast<int>(size);
 }
-Plane plane(std::uint32_t id,Reader r){
+Plane plane(std::uint32_t id,Reader r,bool preview){
     Plane p;p.family=id;
     if(!plane_families.contains(id)){p.opaque=true;p.opaque_record=r.rest();return p;}
     p.common=common(r.section());p.specific=r.section().rest();p.suffix=r.rest();
     if(raster_families.contains(id)){
-        Reader payload(p.specific);p.raster=decode_offscreen(payload);
+        Reader payload(p.specific);
+        p.raster=preview ? decode_offscreen_for_preview(payload,p.common.resolution) : decode_offscreen(payload);
         auto& im=*p.raster;
+        // Imported images can retain the offscreen allocator's DPI even though
+        // Stylos places the pixels at the plane DPI. Only normalize a render copy.
+        if(preview && std::isfinite(p.common.resolution) && p.common.resolution>0)
+            im.resolution=p.common.resolution;
         if(im.width!=p.common.width||im.height!=p.common.height||im.depth!=p.common.depth||
            std::bit_cast<std::uint64_t>(im.resolution)!=std::bit_cast<std::uint64_t>(p.common.resolution))
             throw FormatError(r.offset(),"Plane/offscreen metadata mismatch");
@@ -88,13 +95,13 @@ Bytes plane(const Plane& p,int ordinal,std::optional<int> compression){
     }else w.section(p.specific);
     w.raw(p.suffix);return w.data;
 }
-Layer layer(std::uint32_t id,Reader r){
+Layer layer(std::uint32_t id,Reader r,bool preview){
     Layer l;l.family=id;
     if(!layer_families.contains(id)){l.opaque=true;l.opaque_record=r.rest();return l;}
     l.common=common(r.section());l.specific=r.section().rest();
     auto planes=r.section();const auto count=planes.i32();l.current_plane=planes.i32();
     planes.require_count(count,8);validate_index(l.current_plane,count,planes);
-    for(int i=0;i<count;++i){const auto family=planes.u32();l.planes.push_back(plane(family,planes.section()));}
+    for(int i=0;i<count;++i){const auto family=planes.u32();l.planes.push_back(plane(family,planes.section(),preview));}
     //4346C0 is the PaintMan host's runtime family table, not a wire flag.
     //Fresh constructors keep +1C=1; file load applies this owner gate to all children.
     constexpr std::array<std::uint32_t,9> operable{0x11000800,0x11001000,0x21200000,0x18004000,0x40001000,0x40020000,0x40000200,0x10008000,0x10000100};
@@ -171,14 +178,22 @@ BaseInfo decode_cel_base(std::span<const std::uint8_t> bytes){
     read_cel_header(r,header,false);
     return std::move(header.base);
 }
-DocumentData decode_cel(std::span<const std::uint8_t> bytes){
+static DocumentData read_cel(std::span<const std::uint8_t> bytes,bool preview){
     Reader r(bytes);DocumentData d;
-    read_cel_header(r,d,true);
+    read_cel_header(r,d,!preview);
     auto layers=r.section();const auto count=layers.i32();d.current_layer=layers.i32();
     layers.require_count(count,8);validate_index(d.current_layer,count,layers);
-    for(int i=0;i<count;++i){const auto family=layers.u32();d.layers.push_back(layer(family,layers.section()));}
-    d.layer_suffix=layers.rest();d.trailing=r.rest();d.original=std::make_shared<Bytes>(bytes.begin(),bytes.end());d.original_content=std::make_shared<const DocumentData>(d);return d;
+    for(int i=0;i<count;++i){const auto family=layers.u32();d.layers.push_back(layer(family,layers.section(),preview));}
+    d.layer_suffix=layers.rest();d.trailing=r.rest();
+    if(preview)return d;
+    d.original=std::make_shared<Bytes>(bytes.begin(),bytes.end());d.original_content=std::make_shared<const DocumentData>(d);return d;
 }
+// Native RCArchive expects the length-delimited layer record used in CEL files.
+Bytes encode_cel_layer_record(const Layer& item) {
+    Writer record; record.section(layer(item,1,{})); return std::move(record.data);
+}
+DocumentData decode_cel(std::span<const std::uint8_t> bytes){return read_cel(bytes,false);}
+DocumentData decode_cel_for_preview(std::span<const std::uint8_t> bytes){return read_cel(bytes,true);}
 Bytes encode_cel(const DocumentData& source,SavePolicy policy,bool unchanged,std::optional<int> compression,bool v5_compatible){
     if(policy==SavePolicy::ExactRaw){
         if(!unchanged || !source.original)throw std::logic_error("ExactRaw requires an unchanged original document");

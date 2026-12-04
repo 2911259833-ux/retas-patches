@@ -1,5 +1,6 @@
 #include "raster_extent.hpp"
 #include "retas/raster.hpp"
+#include "retas/cel_preview_decode.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -151,13 +152,13 @@ bool Raster::optimize_storage(){
     });
     return count!=tiles.size();
 }
-Raster decode_offscreen(Reader& parent) {
+static Raster read_offscreen(Reader& parent, double missing_dpi) {
     auto outer=parent.section(); auto header=outer.section();
     const auto version=header.u16();
     if((version>>8)>1)throw FormatError(header.offset(),"Unsupported offscreen version");
     const auto w=header.u32(),h=header.u32(),d=header.u32();
     const auto dpi=header.f64(); const auto count=header.u32(); const auto order=header.u8();
-    Raster image(static_cast<int>(w),static_cast<int>(h),static_cast<int>(d),dpi);
+    Raster image(static_cast<int>(w),static_cast<int>(h),static_cast<int>(d),dpi == 0 ? missing_dpi : dpi);
     image.color_order=order;
     if(count>100000)throw FormatError(header.offset(),"Too many image tiles");
     if(!count)return image;
@@ -187,6 +188,11 @@ Raster decode_offscreen(Reader& parent) {
         image.tiles.emplace(TileCoord{x/256,y/256},std::make_shared<Bytes>(std::move(bytes)));
     }
     return image;
+}
+Raster decode_offscreen(Reader& parent) { return read_offscreen(parent, 0); }
+Raster decode_offscreen_for_preview(Reader& parent, double plane_dpi) {
+    // Stylos can retain a zero buffer DPI for an imported TIFF with no density tag.
+    return read_offscreen(parent, plane_dpi);
 }
 Bytes encode_offscreen(const Raster& source,int compression_level) {
     if(compression_level < -1 || compression_level > 9)throw std::invalid_argument("Invalid native compression level");

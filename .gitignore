@@ -186,6 +186,8 @@
 !/tests/
 !/tests/plugins/
 !/tests/plugins/*.py
+!/tests/plugins/benchmark_thinning.cpp
+!/tests/plugins/verify_hit_cache.cpp
 !/tests/plugins/verify_modifiers.c
 !/tests/plugins/verify_brush_geometry.c
 !/tests/plugins/verify_filter.cs
@@ -370,3 +372,22 @@
 !/stylos/timeline/Cargo.lock
 !/stylos/timeline/src/
 !/stylos/timeline/src/*.rs
+# Inbetween line tools
+!/retas-devkit/line_selection.h
+!/stylos/line-selection/
+!/stylos/line-selection/*
+!/stylos/raster-lines/
+!/stylos/raster-lines/*
+!/stylos/raster-deep-sketch/
+!/stylos/raster-deep-sketch/*
+!/stylos/raster-involution/
+!/stylos/raster-involution/*
+!/stylos/async-save/cel_snapshot.inc
+!/tests/plugins/verify_line_selection.cpp
+!/tests/plugins/verify_line_cursor.c
+**/__pycache__/
+
+!/stylos/raster-lines/native/
+!/stylos/raster-lines/native/*
+!/stylos/raster-neural/
+!/stylos/raster-neural/*

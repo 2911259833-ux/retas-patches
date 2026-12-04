@@ -1,5 +1,6 @@
 #pragma once
 #include "../../retas-devkit/modifiers.h"
+#include "../../retas-devkit/line_selection.h"
 #include <string.h>
 #define TAG(a, b, c, d) \
   (((DWORD)(a) << 24) | ((DWORD)(b) << 16) | ((DWORD)(c) << 8) | (d))
@@ -91,6 +92,18 @@ static DWORD effect(const Profile* p, DWORD tool, DWORD layer, UINT mask,
       return effect(p, 0, 0, mask, handMask);
     return a;
   }
+  if (tool == RETAS_LINE_TOOL_ID && mask && mask < NumberRow) {
+    if (layer && find_rule(p, tool, 0, mask) >= 0)
+      return effect(p, tool, 0, mask, handMask);
+    if (mask == 2) return ModLineToggle;
+    if (mask == 4) return ModLineDraw;
+    // Compose the two independently bound modes, including custom chords.
+    // A user's explicit rule for the exact chord wins above.
+    for (UINT part = (mask - 1) & mask; part; part = (part - 1) & mask)
+      if (effect(p, tool, layer, part, handMask) == ModLineDraw &&
+          effect(p, tool, layer, mask ^ part, handMask) == ModLineToggle)
+        return ModLineDrawToggle;
+  }
   if (tool && layer) {
     if (find_rule(p, 0, layer, mask) >= 0)
       return effect(p, 0, layer, mask, handMask);
@@ -113,7 +126,7 @@ static BOOL valid_rule(Rule r) {
     return r.tool || r.layer;
   if (r.mask & NumberRow)
     return r.action == ModLights || r.action == ModNone;
-  if (r.action <= ModDragZoom)
+  if (r.action <= ModLineDrawToggle)
     return r.action != ModLights;
   for (int i = 0; i < 4; i++) {
     unsigned c = (r.action >> (8 * i)) & 255;

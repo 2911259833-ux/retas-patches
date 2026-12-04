@@ -1,0 +1,20 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Raster-Lines.zip",
+  "sources": [
+    "stylos/raster-lines/module.c"
+  ],
+  "libraries": [
+    "advapi32"
+  ],
+  "resource": "stylos/raster-lines/preferences.rc",
+  "runtimeBuild": "Build.ps1",
+  "runtimeCMake": true,
+  "assetDirectory": "native",
+  "notices": ["BENCHMARKS.md"],
+  "workerBuild": {
+    "script": "../line-selection/build_worker.py",
+    "directory": "line-worker",
+    "output": "StylosRasterCel64.exe"
+  }
+}
