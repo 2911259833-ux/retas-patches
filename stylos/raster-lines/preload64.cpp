@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include "cache.hpp"
+#include "retas/cel_preview_decode.hpp"
 int wmain(int argc, wchar_t** argv) {
   if (argc != 5)
     return 2;
@@ -15,7 +16,7 @@ int wmain(int argc, wchar_t** argv) {
     auto p = (const uint8_t*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, size);
     if (!p)
       return 2;
-    auto doc = retas::decode_cel({p, size});
+    auto doc = retas::decode_cel_for_preview({p, size});
     UnmapViewOfFile(p);
     CloseHandle(map);
     for (auto& layer : doc.layers)

@@ -3,6 +3,7 @@
 #include <windows.h>  // Common controls require the Win32 types first.
 
 #include <commctrl.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,7 @@
 
 static const RetasHost* runtime;
 static HMODULE module;
-static HWND frame, canvas, input_pane;
+static HWND frame, canvas, input_pane, loading_notice;
 static HANDLE mapping, process, process_job;
 static LineDisplay* state;
 static BYTE *document, *layer, *history_item;
@@ -28,6 +29,10 @@ static DWORD opacity = 60, invert, raster = 1, serial;
 static BYTE* selection;
 static DWORD selected_bytes;
 static UINT temporary_mask;
+static BOOL framing;
+static BYTE* underlying_tool;
+static BYTE* native_tool(void);
+static void sync_button(void);
 static BYTE* ptr(BYTE* p, int off) {
   return p ? *(BYTE**)(p + off) : NULL;
 }
@@ -77,16 +82,18 @@ static const void* WINAPI selected(BYTE* view, DWORD* size) {
 }
 static const RetasLineTool tool = {active, selected};
 static void stop(void) {
-  if (frame && GetMenu(frame))
-    CheckMenuItem(GetMenu(frame), LINE_TOGGLE, MF_BYCOMMAND | MF_UNCHECKED);
   if (process_job)
     CloseHandle(process_job);
   if (process)
     CloseHandle(process);
-  if (state)
+  if (state) {
     UnmapViewOfFile(state);
+    state = NULL;
+  }
+  framing = FALSE;
   if (mapping)
     CloseHandle(mapping);
+  loading_notice = NULL;
   if (input_pane) {
     DestroyWindow(input_pane);
     input_pane = NULL;
@@ -97,14 +104,19 @@ static void stop(void) {
   state = NULL;
   canvas = NULL;
   temporary_mask = 0;
+  underlying_tool = NULL;
+  sync_button();
 }
 static UINT keys(void) {
   return (GetKeyState(VK_CONTROL) < 0) | ((GetKeyState(VK_SHIFT) < 0) << 1) |
          ((GetKeyState(VK_MENU) < 0) << 2) | ((GetKeyState(VK_SPACE) < 0) << 3);
 }
+#include "region.h"
 static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-  HWND child = GetWindow(w, GW_CHILD);
+  HWND child = FindWindowExW(w, NULL, L"StylosLineSelectionSurface", NULL);
   static UINT32 pen_id;
+  if (region_input(w, child, msg, lp))
+    return 0;
   switch (msg) {
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
@@ -123,17 +135,18 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (pen_id && pen_id != pointer)
         return 0;
-      if (child)
-        PostMessageW(child,
-                     down ? WM_LBUTTONDOWN
-                     : up ? WM_LBUTTONUP
-                          : WM_MOUSEMOVE,
-                     down ? MK_LBUTTON : 0, MAKELPARAM(position.x, position.y));
+      input_proc(w,
+                 down ? WM_LBUTTONDOWN
+                 : up ? WM_LBUTTONUP
+                      : WM_MOUSEMOVE,
+                 down ? MK_LBUTTON : 0, MAKELPARAM(position.x, position.y));
       if (up)
         pen_id = 0;
       return 0;
     }
     case WM_POINTERCAPTURECHANGED:
+      if (framing)
+        region_input(w, child, WM_CANCELMODE, 0);
       pen_id = 0;
       if (child)
         PostMessageW(child, WM_CANCELMODE, 0, 0);
@@ -204,25 +217,31 @@ static void display(BYTE* view) {
   }
   InterlockedIncrement(&state->generation);
 }
-static void start(BOOL held) {
+static BOOL line_source(BYTE* owner, WCHAR backend[MAX_PATH],
+                        WCHAR cache_dir[MAX_PATH]) {
+  if (!owner)
+    return FALSE;
+  DWORD kind = *(DWORD*)(owner + 0x24);
+  if (kind == 0x22100000 || kind == 0x24400000 || kind == 0x20000200)
+    return TRUE;
+  if ((kind >> 28) != 1 || !raster)
+    return FALSE;
+  const RetasRasterLines* methods = runtime->service(RETAS_RASTER_LINES);
+  return methods && methods->chosen(backend, cache_dir);
+}
+static void start(BOOL held, const RECT* region) {
   HWND w = current_canvas();
   BYTE* view = view_of(w);
   BYTE* doc = ptr(view, 0xac);
   BYTE* owner = current_layer(doc);
   if (!owner)
     return;
-  DWORD kind = *(DWORD*)(owner + 0x24);
-  BOOL vector = kind == 0x22100000 || kind == 0x24400000 || kind == 0x20000200;
   WCHAR backend[MAX_PATH] = L"", cache_dir[MAX_PATH] = L"";
-  if (!vector) {
-    const RetasRasterLines* methods = runtime->service(RETAS_RASTER_LINES);
-    if (!(kind & 0x10000000) || !raster || !methods ||
-        !methods->chosen(backend, cache_dir)) {
-      if (!held)
-        MessageBoxW(frame, L"当前图层需要启用位图线条识别和光栅图层选项。",
-                    L"线条选中", MB_OK);
-      return;
-    }
+  if (!line_source(owner, backend, cache_dir)) {
+    if (!held)
+      MessageBoxW(frame, L"当前图层需要启用位图线条识别和光栅图层选项。",
+                  L"线条选中", MB_OK);
+    return;
   }
   Job job = {0};
   if (!capture_image(&job, doc) || job.geometry_size > 256u * 1024 * 1024) {
@@ -249,6 +268,18 @@ static void start(BOOL held) {
     stop();
     return;
   }
+  loading_notice = CreateWindowExW(
+      WS_EX_NOPARENTNOTIFY, L"STATIC",
+      backend[0] ? (region ? L"正在识别框内线条…   Esc 取消"
+                           : L"正在识别整层…   可拖框先识别局部，Esc 取消")
+                 : L"正在读取矢量线…   Esc 取消",
+      WS_CHILD | WS_VISIBLE | WS_DISABLED | SS_CENTER | SS_CENTERIMAGE, 8, 8,
+      320, 26, input_pane, NULL, module, NULL);
+  if (loading_notice)
+    SendMessageW(loading_notice, WM_SETFONT,
+                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
+  if (region)
+    state->recognition_region = *region;
   state->window = (LONG)(uintptr_t)input_pane;
   state->snapshot_bytes = job.geometry_size;
   state->opacity = opacity;
@@ -300,10 +331,20 @@ static void start(BOOL held) {
     return;
   }
   temporary_mask = held ? keys() : 0;
-  CheckMenuItem(GetMenu(frame), LINE_TOGGLE, MF_BYCOMMAND | MF_CHECKED);
+  underlying_tool = native_tool();
+  sync_button();
 }
+#include "palette.h"
 static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
                                    UINT_PTR id, DWORD_PTR data) {
+  if (m == LINE_REGION && state && (HWND)wp == input_pane &&
+      valid_context(view_of(canvas))) {
+    BOOL held = temporary_mask != 0;
+    RECT region = requested_region;
+    stop();
+    start(held, &region);
+    return 0;
+  }
   if (m == WM_APP + 0x562 && (HWND)lp == input_pane && state) {
     const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
     return mods ? mods->resolve(view_of(canvas), (UINT)wp) == ModLineToggle
@@ -314,10 +355,7 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     return 0;
   }
   if (m == WM_COMMAND && LOWORD(wp) == LINE_TOGGLE) {
-    if (state)
-      stop();
-    else
-      start(FALSE);
+    activate_tool();
     return 0;
   }
   if (m == WM_COMMAND && LOWORD(wp) == LINE_QUIT && state) {
@@ -343,19 +381,34 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     }
   }
   if (m == WM_TIMER && wp == LINE_TOGGLE) {
+    if (!palette)
+      EnumThreadWindows(GetCurrentThreadId(), attach_palette, 0);
     BYTE* view = view_of(current_canvas());
     if (state) {
-      if (current_canvas() != canvas || !valid_context(view) ||
+      if (loading_notice &&
+          FindWindowExW(input_pane, NULL, L"StylosLineSelectionSurface",
+                        NULL)) {
+        DestroyWindow(loading_notice);
+        loading_notice = NULL;
+        InvalidateRect(canvas, NULL, FALSE);
+      }
+      if (native_tool() != underlying_tool ||
           WaitForSingleObject(process, 0) == WAIT_OBJECT_0 ||
           (temporary_mask && (keys() & temporary_mask) != temporary_mask))
         stop();
-      else
+      else if (current_canvas() != canvas || !valid_context(view)) {
+        BOOL persistent = !temporary_mask;
+        stop();
+        if (persistent && available_view())
+          start(FALSE, NULL);
+      } else
         display(view);
     } else if (view && keys() && GetForegroundWindow() == frame) {
       const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
       if (mods && mods->resolve(view, mods->pressed()) == RETAS_LINE_TOOL_ID)
-        start(TRUE);
+        start(TRUE, NULL);
     }
+    sync_button();
     return 0;
   }
   if (m == WM_NCDESTROY) {
@@ -372,6 +425,19 @@ static void WINAPI message(MSG* msg) {
     msg->message = WM_NULL;
     return;
   }
+  if (state && msg->message == WM_KEYDOWN && msg->wParam != VK_ESCAPE &&
+      (msg->hwnd == frame || msg->hwnd == canvas || msg->hwnd == palette ||
+       IsChild(canvas, msg->hwnd))) {
+    const RetasShortcutsV2* shortcuts =
+        runtime->service(RETAS_SHORTCUT_SERVICE_V2);
+    RetasKeyOwner owner;
+    UINT c = (UINT)msg->wParam | ((keys() & 7) << 8);
+    if (shortcuts &&
+        shortcuts->query(RETAS_KEYS_LIVE, LINE_TOGGLE, c, &owner) ==
+            RETAS_KEY_OCCUPIED &&
+        owner.kind == RETAS_KEY_NATIVE_TOOL)
+      stop();
+  }
   if (frame || !msg->hwnd)
     return;
   HWND w = GetAncestor(msg->hwnd, GA_ROOTOWNER);
@@ -379,15 +445,12 @@ static void WINAPI message(MSG* msg) {
   HMENU menu = GetMenu(w);
   if (!menu || !GetClassNameW(w, name, 40) || wcscmp(name, L"DrawFrameWnd"))
     return;
-  HMENU edit = GetSubMenu(menu, 1);
-  if (!edit || !SetWindowSubclass(w, frame_proc, LINE_TOGGLE, 0))
+  if (!SetWindowSubclass(w, frame_proc, LINE_TOGGLE, 0))
     return;
-  AppendMenuW(edit, MF_STRING, LINE_TOGGLE, L"线条选中");
   frame = w;
+  EnumThreadWindows(GetCurrentThreadId(), attach_palette, 0);
   SetTimer(w, LINE_TOGGLE, 32, NULL);
-  const RetasShortcuts* shortcuts = runtime->service(RETAS_SHORTCUT_SERVICE);
-  if (shortcuts)
-    shortcuts->link(LINE_TOGGLE, "LINE_SELECTION");
+  migrate_chord();
 }
 static INT_PTR CALLBACK page_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m != WM_INITDIALOG)
@@ -439,6 +502,14 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
                &raster, &n);
   opacity = min(100, opacity);
   runtime = host;
+  chord_saved =
+      RegGetValueW(HKEY_CURRENT_USER, prefs, L"ToolChord", RRF_RT_REG_DWORD,
+                   NULL, &chord, &n) == ERROR_SUCCESS;
+  const RetasShortcuts* keys_api = host->service(RETAS_SHORTCUT_SERVICE);
+  const RetasToolShortcut shortcut = {LINE_TOGGLE, L"线条选中", read_chord,
+                                      valid_chord, save_chord,  0};
+  if (keys_api && !keys_api->control(&shortcut, invoke_tool))
+    return FALSE;
   plugin->message = message;
   plugin->create_page = page;
   plugin->accept_page = accept_settings;

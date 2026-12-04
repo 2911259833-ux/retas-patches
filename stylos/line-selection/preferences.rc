@@ -11,3 +11,4 @@ BEGIN
  CONTROL "识别光栅图层的线条",404,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,52,230,14
  LTEXT "模式切换默认为 Shift，可在修饰键设置中更改。",405,8,75,258,14
 END
+406 ICON "line-tool.ico"

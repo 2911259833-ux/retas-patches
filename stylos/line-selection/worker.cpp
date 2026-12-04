@@ -10,17 +10,19 @@
 #include <windowsx.h>
 
 #include <climits>
+#include <cstring>
 #include <memory>
 #include <sstream>
 
 #include "../raster-lines/cache.hpp"
 #include "gesture.hpp"
 #include "scene.hpp"
+#include "retas/cel_preview_decode.hpp"
 #include "session.h"
 
 using namespace inbetween;
 namespace fs = std::filesystem;
-static_assert(sizeof(void*) == 8 && sizeof(LineDisplay) == 1128);
+static_assert(sizeof(void*) == 8 && sizeof(LineDisplay) == 1144);
 namespace {
 HWND parent_window, frame, window;
 const LineDisplay* shared;
@@ -278,7 +280,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(w, m, wp, lp);
 }
 void open_scene() {
-  auto doc = retas::decode_cel(
+  auto doc = retas::decode_cel_for_preview(
       {(const uint8_t*)(shared + 1), size_t(display.snapshot_bytes)});
   auto& layer = doc.layers.at(doc.current_layer);
   int original = layer.common.opacity;
@@ -291,10 +293,33 @@ void open_scene() {
   if (display.method[0]) {
     for (auto& other : doc.layers)
       other.common.flags[1] = (&other == &layer);
-    std::istringstream stream(
-        cached_lines(Frame(doc), display.method, display.cache),
-        std::ios::binary);
+    Frame ink(doc);
+    RECT region = display.recognition_region;
+    LONG left = 0, top = 0;
+    if (!IsRectEmpty(&region)) {
+      RECT page = {0, 0, ink.w, ink.h}, crop;
+      if (!IntersectRect(&crop, &page, &region))
+        throw std::runtime_error("Selection region is outside the drawing");
+      left = crop.left;
+      top = crop.top;
+      int w = crop.right - left, h = crop.bottom - top;
+      // Move rows forward in-place; destination never starts after the source.
+      for (int y = 0; y < h; ++y)
+        std::memmove(ink.pixels.data() + size_t(y) * w,
+                     ink.pixels.data() + size_t(y + top) * ink.w + left,
+                     size_t(w) * sizeof(uint32_t));
+      ink.w = w;
+      ink.h = h;
+      ink.pixels.resize(size_t(w) * h);
+    }
+    std::istringstream stream(cached_lines(ink, display.method, display.cache),
+                              std::ios::binary);
     paths = read_paths(stream);
+    for (auto& path : paths)
+      for (auto& p : path) {
+        p.x += left;
+        p.y += top;
+      }
   } else
     paths = vector_paths(layer);
   graph = std::make_unique<Graph>(paths);
@@ -337,6 +362,9 @@ void open_scene() {
       if (a == b)
         continue;
       preview[i] = mix(a, b, dim);
+      if (!IsRectEmpty(&display.recognition_region) &&
+          !PtInRect(&display.recognition_region, POINT{x, y}))
+        continue;
       auto h = graph->hit({x + .5, y + .5}, 8);
       if (h.line < 0)
         h = graph->hit({x + .5, y + .5}, 32);

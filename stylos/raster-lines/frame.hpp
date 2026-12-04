@@ -1,5 +1,6 @@
 #pragma once
 #include "retas/preview.hpp"
+#include "../motion-check/worker/rebuild/src/core/vector_stored_render_costs.hpp"
 namespace inbetween {
 struct Frame {
   int w, h;
@@ -14,6 +15,9 @@ struct Frame {
       retas::PreviewScene scene(doc, nullptr, {}, options);
       return scene.render_layers({0, 0, w, h});
     };
+    // Isolated x64 selection workers can render production drawings using the
+    // same bounded work allowance as the offline frame renderer.
+    retas::vector_render_detail::MotionVectorWorkScope offline(true);
     auto image = [&]() {
       try {
         return render();

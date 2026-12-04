@@ -1,0 +1,129 @@
+"""Exercise the selection tool through a disposable Stylos tool palette.
+
+Pass a configured test installation and a drawing. The optional region is in
+input-pane client pixels, as for a mouse drag during raster recognition.
+"""
+import argparse
+import ctypes as C
+from ctypes import wintypes as W
+from pathlib import Path
+
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "better-canvas" / "bench"))
+from desktop import callback, launch, user, windows
+
+COMMAND = 0x7468
+SURFACE = "StylosLineSelectionSurface"
+PANE = "StylosLineSelectionInput"
+
+def wait(get, seconds=30):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        result = get()
+        if result:
+            return result
+        time.sleep(.05)
+    raise AssertionError(f"Timed out waiting for {get.__name__}")
+
+def verify(executable, source, region, key, probe):
+    with tempfile.TemporaryDirectory() as folder:
+        directory = Path(folder)
+        drawing = directory / source.name
+        original = source.read_bytes()
+        drawing.write_bytes(original)
+        scratch = directory / "temp"
+        scratch.mkdir()
+        with launch(executable, drawing, {"TEMP": str(scratch), "TMP": str(scratch)}) as app:
+            def find(kind, parent=None):
+                return next((w for w, c in windows(app.pid, parent) if c == kind), None)
+            frame = wait(lambda: find("DrawFrameWnd"))
+            canvas = wait(lambda: find("CCelWindow", frame))
+            def palette_window():
+                found=[]
+                @callback
+                def visit(w, _):
+                    name=C.create_unicode_buffer(64)
+                    user.GetClassNameW(w,name,len(name))
+                    if name.value=="CToolPalette":
+                        found.append(w)
+                        return False
+                    return True
+                user.EnumThreadWindows(app.tid,visit,0)
+                return found[0] if found else None
+            palette=wait(palette_window)
+            if not user.IsWindowVisible(palette):
+                user.PostMessageW(frame,0x111,0x5019,0)  # Window > Tool Palette.
+                wait(lambda: user.IsWindowVisible(palette))
+            button = wait(lambda: user.GetDlgItem(palette, COMMAND))
+            assert user.IsWindowVisible(button)
+            wait(lambda: user.IsWindowEnabled(button))
+            assert user.GetMenuState(user.GetMenu(frame), COMMAND, 0) == -1
+            user.SendMessageW(button, 0xf5, 0, 0)  # BM_CLICK
+            def current_pane():
+                return user.FindWindowExW(canvas, None, PANE, None)
+            pane = wait(current_pane)
+            assert user.SendMessageW(button, 0xf0, 0, 0) == 1  # BM_GETCHECK
+            user.SendMessageW(button, 0xf5, 0, 0)
+            assert current_pane() == pane
+            if region:
+                x, y, right, bottom = region
+                for msg, px, py in ((0x201,x,y),(0x200,right,bottom),(0x202,right,bottom)):
+                    user.PostMessageW(pane, msg, int(msg!=0x202), (py<<16)|px)
+                pane = wait(lambda: current_pane() if current_pane()!=pane else None)
+            surface = wait(lambda: user.FindWindowExW(pane, None, SURFACE, None), 180)
+            wait(lambda: user.IsWindowVisible(surface))
+            if probe:
+                # The line-qa probe publishes the number of returned LSV1 paths
+                # on the native canvas. Click visible ink inside the tested area.
+                import struct
+                gdi = C.windll.gdi32
+                mask = gdi.CreateRectRgn(0,0,0,0)
+                try:
+                    wait(lambda: user.GetWindowRgn(surface,mask)>0)
+                    size = gdi.GetRegionData(mask,0,None)
+                    data = C.create_string_buffer(size)
+                    assert gdi.GetRegionData(mask,size,data)
+                finally:
+                    gdi.DeleteObject(mask)
+                client = W.RECT()
+                user.GetClientRect(pane,C.byref(client))
+                l,t,r,b = region or (0,0,client.right,client.bottom)
+                hits = [(max(l,x),y,min(r,right)) for x,y,right,_ in struct.iter_unpack("<iiii",data.raw[32:])
+                        if t<=y<b and max(l,x)<min(r,right)]
+                for x,y,right in hits[::max(1,len(hits)//100)]:
+                    point = (y<<16)|((x+right)//2)
+                    for msg in (0x200,0x201,0x202):
+                        user.PostMessageW(pane,msg,int(msg==0x201),point)
+                    user.PostMessageW(canvas,0,0,0)
+                    time.sleep(.10)
+                    if user.GetPropW(canvas,"SelectionQACount"):
+                        break
+                assert user.GetPropW(canvas,"SelectionQACount"), f"No selected path in {len(hits)} visible ink runs"
+            # Give a native palette tool the next stroke, even if it was the
+            # same native tool as before activating the external selection tool.
+            user.SendMessageW(palette,0x201,1,(200<<16)|32)
+            user.SendMessageW(palette,0x202,0,(200<<16)|32)
+            wait(lambda: not current_pane())
+            assert user.SendMessageW(button,0xf0,0,0)==0
+            if key:
+                user.PostMessageW(canvas,0x100,ord(key.upper()),1)
+                user.PostMessageW(canvas,0x101,ord(key.upper()),0xc0000001)
+                wait(current_pane)
+                user.PostMessageW(canvas,0x100,0x1b,1)
+                wait(lambda: not current_pane())
+        assert drawing.read_bytes()==original
+        print("Palette activation, vector surface and tool switching passed:",source.name)
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe",type=Path,required=True)
+    parser.add_argument("--drawing",type=Path,required=True)
+    parser.add_argument("--region",nargs=4,type=int,metavar=("LEFT","TOP","RIGHT","BOTTOM"))
+    parser.add_argument("--key",help="Existing single-letter line selection shortcut")
+    parser.add_argument("--probe",action="store_true",help="Also validate path delivery with the line-qa test module installed")
+    args=parser.parse_args()
+    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe)
