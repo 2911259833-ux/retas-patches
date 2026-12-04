@@ -59,7 +59,38 @@ def verify_hover(pane, surface, hits, minimum_span):
     raise AssertionError(f"No hover preview spanned {minimum_span} screen pixels")
 
 
-def verify(executable, source, region, key, probe, hover_span):
+def verify_cursor(canvas):
+    result = "LineCursorTestResult"
+    def probe(command, value=0, point=0):
+        user.RemovePropW(canvas, result)
+        assert user.PostMessageW(canvas, 0x8000 + 0x6d0 + command, value, point)
+        return wait(lambda: user.GetPropW(canvas, result), 5)
+
+    def alt(down):
+        user.PostMessageW(canvas, 0x104 if down else 0x105, 0x12,
+                         0x20380001 if down else 0xc0380001)
+
+    assert probe(0, 4) & 2, "Alt did not resolve to the drawing gesture"
+    alt(True)
+    assert probe(1, 0x200, (52 << 16) | 52) == 3, "Alt hover lost the crosshair"
+    assert probe(0, 0) == 1
+    alt(False)
+    assert probe(2) == 3, "Alt without a click activated the menu"
+    assert probe(0, 4) == 7, "A native cursor consumer also claimed the drawing gesture"
+    alt(True)
+    assert probe(1, 0x201, (52 << 16) | 52) == 7
+    assert probe(0, 6) == 7
+    assert probe(1, 0x200, (64 << 16) | 64) == 7, "Alt+Shift drag lost cursor or capture"
+    assert probe(0, 4) == 7
+    assert probe(1, 0x200, (70 << 16) | 72) == 7
+    assert probe(0, 0) == 1
+    alt(False)
+    assert probe(1, 0x200, (80 << 16) | 76) == 7, "Alt release interrupted the stroke"
+    assert probe(1, 0x202, (80 << 16) | 76) == 3
+    assert probe(2) == 3
+
+
+def verify(executable, source, region, key, probe, hover_span, cursor_probe):
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder)
         drawing = directory / source.name
@@ -92,7 +123,11 @@ def verify(executable, source, region, key, probe, hover_span):
             assert user.IsWindowVisible(button)
             wait(lambda: user.IsWindowEnabled(button))
             assert user.GetMenuState(user.GetMenu(frame), COMMAND, 0) == -1
-            user.SendMessageW(button, 0xf5, 0, 0)  # BM_CLICK
+            if key and cursor_probe:
+                user.PostMessageW(canvas, 0x100, ord(key.upper()), 1)
+                user.PostMessageW(canvas, 0x101, ord(key.upper()), 0xc0000001)
+            else:
+                user.SendMessageW(button, 0xf5, 0, 0)  # BM_CLICK
             def current_pane():
                 return user.FindWindowExW(canvas, None, PANE, None)
             pane = wait(current_pane)
@@ -106,6 +141,8 @@ def verify(executable, source, region, key, probe, hover_span):
                 pane = wait(lambda: current_pane() if current_pane()!=pane else None)
             surface = wait(lambda: user.FindWindowExW(pane, None, SURFACE, None), 180)
             wait(lambda: user.IsWindowVisible(surface))
+            if cursor_probe:
+                verify_cursor(canvas)
             if hover_span:
                 verify_viewport(canvas, pane)
             if probe or hover_span:
@@ -162,5 +199,7 @@ if __name__=="__main__":
     parser.add_argument("--probe",action="store_true",help="Also validate path delivery with the line-qa test module installed")
     parser.add_argument("--hover-span", type=int, default=0,
                         help="Check viewport anchoring and measure hover on a fixture with a known long stroke")
+    parser.add_argument("--cursor-probe", action="store_true",
+                        help="Verify Alt hover and captured strokes using the line cursor test plugin")
     args=parser.parse_args()
-    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe,args.hover_span)
+    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe,args.hover_span,args.cursor_probe)

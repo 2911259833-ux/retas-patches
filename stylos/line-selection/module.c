@@ -131,19 +131,47 @@ static UINT sample_modes(BYTE* view, WPARAM mouse) {
 static BOOL cursor_in_pane(HWND pane, POINT* p) {
   if (!GetCursorPos(p)) return FALSE;
   HWND target = WindowFromPoint(*p);
-  return (target == pane || IsChild(pane, target)) && ScreenToClient(pane, p);
+  RECT client;
+  return (target == pane || target == canvas || IsChild(pane, target)) &&
+         ScreenToClient(pane, p) && GetClientRect(pane, &client) && PtInRect(&client, *p);
+}
+static BOOL navigation_owns_pointer(void) {
+  const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
+  if (!mods || framing || GetCapture() == input_pane) return FALSE;
+  DWORD action = mods->resolve(view_of(canvas), mods->pressed());
+  return action == 0x48414e44 /* HAND */ || action == ModRotate || action == ModDragZoom;
+}
+static void set_pane_cursor(HWND surface) {
+  HCURSOR cursor = LoadCursorW(NULL, surface ? IDC_CROSS : IDC_WAIT);
+  if (GetCursor() != cursor) SetCursor(cursor);
+}
+static BOOL WINAPI refresh_cursor(BYTE* view) {
+  if (!input_pane || !active(view) || GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) != frame ||
+      !IsWindowEnabled(frame)) return FALSE;
+  HWND capture = GetCapture();
+  if (capture != input_pane) {
+    POINT p;
+    GUITHREADINFO gui = {sizeof(gui)};
+    if (capture || !GetGUIThreadInfo(GetCurrentThreadId(), &gui) ||
+        (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE)) ||
+        !cursor_in_pane(input_pane, &p) || navigation_owns_pointer()) return FALSE;
+  }
+  set_pane_cursor(FindWindowExW(input_pane, NULL, L"StylosLineSelectionSurface", NULL));
+  return TRUE;
 }
 static void hover_at_cursor(HWND pane) {
   POINT p;
-  RECT bounds;
-  if (cursor_in_pane(pane, &p) &&
-      GetClientRect(pane, &bounds) && PtInRect(&bounds, p))
+  if (cursor_in_pane(pane, &p))
     PostMessageW(pane, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
 }
 #include "region.h"
 static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   HWND child = FindWindowExW(w, NULL, L"StylosLineSelectionSurface", NULL);
   static UINT32 pen_id;
+  // Capture suppresses WM_SETCURSOR. Stylos can also replace the cursor on
+  // modifier transitions between two mouse or pen packets.
+  if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)
+    set_pane_cursor(child);
   if (region_input(w, child, msg, lp))
     return 0;
   if (child && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)) {
@@ -153,13 +181,7 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   }
   switch (msg) {
     case WM_NCHITTEST: {
-      const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
-      if (mods && !framing && GetCapture() != w) {
-        DWORD action = mods->resolve(view_of(canvas), mods->pressed());
-        if (action == 0x48414e44 /* HAND */ || action == ModRotate ||
-            action == ModDragZoom)
-          return HTTRANSPARENT;
-      }
+      if (navigation_owns_pointer()) return HTTRANSPARENT;
       return DefWindowProcW(w, msg, wp, lp);
     }
     case WM_POINTERLEAVE:
@@ -208,7 +230,7 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_SETCURSOR:
-      SetCursor(LoadCursorW(NULL, child ? IDC_CROSS : IDC_WAIT));
+      set_pane_cursor(child);
       return TRUE;
     case WM_MOUSEMOVE: {
       TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, w, 0};
@@ -472,8 +494,10 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
         stop();
         if (persistent && available_view())
           start(FALSE, NULL);
-      } else
+      } else {
         display(view);
+        refresh_cursor(view);
+      }
     } else if (view && keys() && GetForegroundWindow() == frame) {
       const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
       if (mods && mods->resolve(view, mods->pressed()) == RETAS_LINE_TOOL_ID)
@@ -482,6 +506,7 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     sync_button();
     return 0;
   }
+  if (m == WM_ACTIVATEAPP && !wp) used_alt = FALSE;
   if (m == WM_NCDESTROY) {
     stop();
     KillTimer(w, LINE_TOGGLE);
@@ -490,11 +515,28 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
   }
   return DefSubclassProc(w, m, wp, lp);
 }
+static BOOL line_key_target(HWND target) {
+  if (target == canvas || target == input_pane || IsChild(input_pane, target))
+    return TRUE;
+  POINT p;
+  return (target == frame || target == palette_button) && cursor_in_pane(input_pane, &p);
+}
 static void WINAPI message(MSG* msg) {
+  if (state && msg->wParam == VK_MENU &&
+      (msg->message == WM_SYSKEYDOWN || msg->message == WM_KEYDOWN) &&
+      line_key_target(msg->hwnd) && sample_modes(view_of(canvas), 0)) {
+    refresh_cursor(view_of(canvas));
+    // Preserve the physical Alt state for this gesture, including hover-only
+    // use. Dispatching bare Alt to the host can start its modal menu loop.
+    used_alt = TRUE;
+    msg->message = WM_NULL;
+    return;
+  }
   if (used_alt && msg->wParam == VK_MENU &&
       (msg->message == WM_SYSKEYUP || msg->message == WM_KEYUP)) {
     // A bare Alt release normally opens the main menu after a pointer gesture.
     used_alt = FALSE;
+    if (state) refresh_cursor(view_of(canvas));
     msg->message = WM_NULL;
     return;
   }
@@ -591,5 +633,6 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   plugin->message = message;
   plugin->create_page = page;
   plugin->accept_page = accept_settings;
-  return host->provide(RETAS_LINE_TOOL, (void*)&tool);
+  return host->provide(RETAS_LINE_TOOL, (void*)&tool) &&
+         host->provide(RETAS_LINE_CURSOR, (void*)refresh_cursor);
 }

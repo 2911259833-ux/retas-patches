@@ -373,6 +373,7 @@
 !/stylos/raster-involution/*
 !/stylos/async-save/cel_snapshot.inc
 !/tests/plugins/verify_line_selection.cpp
+!/tests/plugins/verify_line_cursor.c
 **/__pycache__/
 
 !/stylos/raster-lines/native/

@@ -12,6 +12,10 @@ typedef struct {
 } RetasRasterLines;
 
 #define RETAS_LINE_TOOL "retas.line-tool.v1"
+/* UI thread. Returns TRUE after setting the active selection pane's cursor
+   when it owns the pointer over this view (including a captured stroke). */
+#define RETAS_LINE_CURSOR "retas.line-tool.cursor.v1"
+typedef BOOL (WINAPI* RetasLineCursor)(BYTE* view);
 #define RETAS_LINE_TOOL_ID 0x4c53454cUL /* LSEL */
 typedef struct {
   BOOL(WINAPI* active)(BYTE* view);
