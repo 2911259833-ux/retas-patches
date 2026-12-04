@@ -3,10 +3,13 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <set>
+#include <type_traits>
 #include <opencv2/imgproc.hpp>
 
 #include "flow.h"
@@ -15,6 +18,13 @@
 #endif
 namespace fs = std::filesystem;
 namespace {
+int compute_threads() {
+  // The scheduler supplies its grant to a background process. Leave cores
+  // available for the UI even when the foreground worker runs on its own.
+  int available = std::clamp(int(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), 1, 4);
+  const char* grant = std::getenv("STYLOS_RASTER_THREADS");
+  return grant ? std::clamp(std::atoi(grant), 1, available) : available;
+}
 struct Bitmap {
   cv::Mat gray;
   int x = 0, y = 0;
@@ -92,7 +102,7 @@ struct Net {
   void load(const fs::path& root, bool vulkan) {
     uses_vulkan = vulkan;
     auto opt = ncnn_net_get_option(net);
-    ncnn_option_set_num_threads(opt, 2);
+    ncnn_option_set_num_threads(opt, compute_threads());
     ncnn_option_set_use_vulkan_compute(opt, vulkan);
     ncnn_option_set_use_fp16_packed(opt, 0);
     ncnn_option_set_use_fp16_storage(opt, 0);
@@ -104,9 +114,23 @@ struct Net {
       throw std::runtime_error("Cannot load PyramidalNet");
   }
 };
-void predict(FlowInputs& input, const fs::path& root, bool vulkan) {
-  Net model;
-  model.load(root, vulkan);
+using Mat = std::unique_ptr<std::remove_pointer_t<ncnn_mat_t>, decltype(&ncnn_mat_destroy)>;
+Mat infer(Net& model, ncnn_mat_t tensor, int w, int h) {
+  auto ex = ncnn_extractor_create(model.net);
+  ncnn_mat_t raw = nullptr;
+  int status = ncnn_extractor_input(ex, ncnn_net_get_input_name(model.net, 0), tensor);
+  if (!status)
+    status = ncnn_extractor_extract(ex, ncnn_net_get_output_name(model.net, 0), &raw);
+  ncnn_extractor_destroy(ex);
+  Mat out(raw, ncnn_mat_destroy);
+  if (status || !out || ncnn_mat_get_w(raw) != w || ncnn_mat_get_h(raw) != h ||
+      ncnn_mat_get_c(raw) != 4)
+    throw std::runtime_error("Keypoint inference failed");
+  return out;
+}
+void predict(FlowInputs& input, const fs::path& root, bool vulkan, bool auto_device) {
+  auto model = std::make_unique<Net>();
+  model->load(root, vulkan);
   auto& img = input.gray;
   std::array<int, 256> histogram{};
   for (int y = 0; y < img.rows; ++y)
@@ -129,48 +153,70 @@ void predict(FlowInputs& input, const fs::path& root, bool vulkan) {
   // Evaluate overlapping tiles to bound feature-map allocation on integrated
   // GPUs.
   constexpr int tile = 256, context = 80;
+  bool compare_devices = vulkan && auto_device &&
+      ((img.cols + tile - 1) / tile) * ((img.rows + tile - 1) / tile) >= 4;
+  float normalized[256];
+  for (int i = 0; i < 256; ++i) {
+    double val = 255 - i;
+    normalized[i] = float(hi > lo ? std::clamp((val - lo) / (hi - lo), 0., 1.)
+                                  : (val + 1) / 256.);
+  }
+  std::set<std::array<int, 8>> empty_paper_tiles;
   for (int top = 0; top < img.rows; top += tile)
     for (int left = 0; left < img.cols; left += tile) {
       int x0 = std::max(0, left - context), y0 = std::max(0, top - context);
       int x1 = std::min(img.cols, left + tile + context),
           y1 = std::min(img.rows, top + tile + context);
       int w = (x1 - x0 + 8) & ~7, h = (y1 - y0 + 8) & ~7;
-      auto tensor = ncnn_mat_create_3d(w, h, 1, NULL);
-      auto data = (float*)ncnn_mat_get_data(tensor);
-      if (!data) {
-        ncnn_mat_destroy(tensor);
-        throw std::bad_alloc();
-      }
+      const int top_core = std::max(top, 1), bottom_core = std::min(img.rows - 1, top + tile);
+      const int left_core = std::max(left, 1), right_core = std::min(img.cols - 1, left + tile);
+      double darkest;
+      cv::minMaxLoc(img(cv::Rect(x0, y0, x1-x0, y1-y0)), &darkest, nullptr);
+      bool paper = normalized[int(darkest)] == normalized[255];
+      // Only reuse an empty prediction after evaluating an identical tensor
+      // and inspecting the same output window, including its one-pixel halo.
+      std::array<int, 8> shape{w, h, normalized[255] ? x1-x0 : 0, normalized[255] ? y1-y0 : 0,
+                               left_core-x0, top_core-y0, right_core-x0, bottom_core-y0};
+      if (paper && empty_paper_tiles.count(shape)) continue;
+      size_t before = input.pts.size();
+      Mat tensor(ncnn_mat_create_3d(w, h, 1, NULL), ncnn_mat_destroy);
+      auto data = tensor ? (float*)ncnn_mat_get_data(tensor.get()) : nullptr;
+      if (!data) throw std::bad_alloc();
       std::fill_n(data, w * h, 0.f);
       for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x) {
-          double val = 255 - img.at<uchar>(y, x);
-          data[(y - y0) * w + x - x0] =
-              float(hi > lo ? std::clamp((val - lo) / (hi - lo), 0., 1.)
-                            : (val + 1) / 256.);
+        for (int x = x0; x < x1; ++x)
+          data[(y - y0) * w + x - x0] = normalized[img.ptr<uchar>(y)[x]];
+      using Clock = std::chrono::steady_clock;
+      auto start = Clock::now();
+      auto out = infer(*model, tensor.get(), w, h);
+      if (compare_devices) {
+        auto gpu_time = Clock::now() - start;
+        compare_devices = false;
+        // Compare actual FP32 inference on the same tile; model loading is
+        // outside the timing. Keep the first result from the chosen backend.
+        try {
+          auto cpu = std::make_unique<Net>();
+          cpu->load(root, false);
+          auto cpu_start = Clock::now();
+          auto cpu_out = infer(*cpu, tensor.get(), w, h);
+          auto cpu_time = Clock::now() - cpu_start;
+          if (cpu_time < gpu_time) {
+            out = std::move(cpu_out);
+            model = std::move(cpu);
+          }
+          std::cerr << "FP32 first tile baseline (ms): Vulkan "
+                    << std::chrono::duration_cast<std::chrono::milliseconds>(gpu_time).count()
+                    << ", CPU " << std::chrono::duration_cast<std::chrono::milliseconds>(cpu_time).count()
+                    << "; using " << (model->uses_vulkan ? "Vulkan" : "CPU") << "\n";
+        } catch (const std::exception& e) {
+          std::cerr << "CPU comparison unavailable; continuing on Vulkan: " << e.what() << "\n";
         }
-      auto ex = ncnn_extractor_create(model.net);
-      ncnn_mat_t out = nullptr;
-      int status = ncnn_extractor_input(
-          ex, ncnn_net_get_input_name(model.net, 0), tensor);
-      if (!status)
-        status = ncnn_extractor_extract(
-            ex, ncnn_net_get_output_name(model.net, 0), &out);
-      ncnn_extractor_destroy(ex);
-      ncnn_mat_destroy(tensor);
-      if (status || !out || ncnn_mat_get_w(out) != w ||
-          ncnn_mat_get_h(out) != h || ncnn_mat_get_c(out) != 4) {
-        if (out)
-          ncnn_mat_destroy(out);
-        throw std::runtime_error("Keypoint inference failed");
       }
       float* heat[4];
       for (int k = 0; k < 4; ++k)
-        heat[k] = (float*)ncnn_mat_get_channel_data(out, k);
-      for (int y = std::max(top, 1); y < std::min(img.rows - 1, top + tile);
-           ++y)
-        for (int x = std::max(left, 1); x < std::min(img.cols - 1, left + tile);
-             ++x) {
+        heat[k] = (float*)ncnn_mat_get_channel_data(out.get(), k);
+      for (int y = top_core; y < bottom_core; ++y)
+        for (int x = left_core; x < right_core; ++x) {
           int i = (y - y0) * w + x - x0;
           float v = heat[0][i];
           if (v <= .5f)
@@ -189,7 +235,7 @@ void predict(FlowInputs& input, const fs::path& root, bool vulkan) {
           input.pts.emplace_back(y, x);
           input.pts_types.push_back(k == 1 ? 1 : k == 2 ? 5 : 3);
         }
-      ncnn_mat_destroy(out);
+      if (paper && input.pts.size() == before) empty_paper_tiles.insert(shape);
     }
 }
 }  // namespace
@@ -199,7 +245,7 @@ int wmain(int argc, wchar_t** argv) {
   try {
     cv::setNumThreads(1);
 #ifdef _OPENMP
-    omp_set_num_threads(2);
+    omp_set_num_threads(compute_threads());
 #endif
     auto bmp = read_bitmap(argv[1]);
     Polylines lines;
@@ -211,13 +257,14 @@ int wmain(int argc, wchar_t** argv) {
                    std::string(std::getenv("STYLOS_RASTER_DEVICE")) == "cpu");
       fs::path root = fs::absolute(argv[0]).parent_path();
       try {
-        predict(input, root, gpu);
+        const char* device = std::getenv("STYLOS_RASTER_DEVICE");
+        predict(input, root, gpu, !device || std::string(device) != "vulkan");
       } catch (...) {
         if (!gpu)
           throw;
         input.pts.clear();
         input.pts_types.clear();
-        predict(input, root, false);
+        predict(input, root, false, false);
       }
       std::cerr << "keypoints " << input.pts.size() << "\n";
       if (!input.pts.empty())

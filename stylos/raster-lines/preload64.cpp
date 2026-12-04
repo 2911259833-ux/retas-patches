@@ -5,9 +5,10 @@
 #include "retas/cel_preview_decode.hpp"
 #include "retas/batch_image_codec.hpp"
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 5 && argc != 6)
+  if (argc < 5 || argc > 7)
     return 2;
   try {
+    if (argc == 7 && !SetEnvironmentVariableW(L"STYLOS_RASTER_THREADS", argv[6])) return 2;
     unsigned long size = std::stoul(argv[2]);
     if (size < 10 || size > 256u * 1024 * 1024)
       return 2;
@@ -17,7 +18,7 @@ int wmain(int argc, wchar_t** argv) {
     auto p = (const uint8_t*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, size);
     if (!p)
       return 2;
-    std::string ext = argc == 6 ? std::filesystem::path(argv[5]).string() : "cel";
+    std::string ext = argc >= 6 ? std::filesystem::path(argv[5]).string() : "cel";
     for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     std::span<const uint8_t> bytes{p, size};
     auto doc = [&] {

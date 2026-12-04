@@ -66,7 +66,7 @@ static BOOL raster_enabled(void) {
   return enabled != 0;
 }
 static DWORD enqueue_recognition(void) {
-  DWORD ticket = scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1, 1, 0, 1);
+  DWORD ticket = scheduler->enqueue(L"raster-lines", L"识别胶片光栅线稿", -1, 4, 0, 1);
   if (ticket && loading()) scheduler->set_ready(ticket, FALSE);
   return ticket;
 }
@@ -121,11 +121,11 @@ done:
   if (!loaded)
     CloseHandle(file);
 }
-static BOOL launch_preload(Pending* p) {
+static BOOL launch_preload(Pending* p, DWORD threads) {
   WCHAR cmd[4 * MAX_PATH + 160];
   const WCHAR* ext = wcsrchr(p->path, L'.');
-  swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" \"%ls\" %lu \"%ls\" \"%ls\" %ls", helper,
-           p->map_name, p->size, p->method, cache_dir, ext + 1);
+  swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" \"%ls\" %lu \"%ls\" \"%ls\" %ls %lu", helper,
+           p->map_name, p->size, p->method, cache_dir, ext + 1, threads);
   STARTUPINFOW si = {sizeof(si)};
   PROCESS_INFORMATION pi = {0};
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {0};
@@ -198,7 +198,7 @@ static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
         scheduler->set_ready(p->ticket, TRUE);
         s = scheduler->acquire(p->ticket, &budget);
         if (s == TaskGranted) {
-          if (launch_preload(p)) {
+          if (launch_preload(p, budget.threads)) {
             scheduler->progress(p->ticket, 0, 1, p->path);
             link = &p->next;
             continue;

@@ -2,10 +2,22 @@
 // Build the reference algorithm in its own process; GUI and file-based main
 // are unused. The standalone worker supplies keypoints and the layer pixels.
 #include "flow.h"
+#include <exception>
 
 #include <QtCore/QCoreApplication>
 static PolyvecHeadlessApp a;
 #include "flow_helpers.inc"
+#include "components.h"
+
+// FrameFieldFlow owns its constructor argument. Its attraction term only
+// reads solvedWidth by vertex descriptor; the traced clusters may be huge.
+static G width_snapshot(const G& graph) {
+  G widths(boost::num_vertices(graph));
+  for (size_t v = 0; v < boost::num_vertices(graph); ++v)
+    widths[v].solvedWidth = graph[v].solvedWidth;
+  return widths;
+}
+
 Polylines vectorize_flow(const FlowInputs& in) {
   using namespace cv;
 
@@ -74,11 +86,11 @@ Polylines vectorize_flow(const FlowInputs& in) {
   auto polys = traceAll(bwImg, actualMask, actualMask, roots, X, indices,
                         pixelInfo, endedWithASingularity);
 
-  auto singularitiesWithMask = findSingularities(roots, X, indices, origMask);
   auto reebGraph =
       computeAlmostReebGraph(origMask, roots, polys, pixelInfo, singularities,
                              indices, X, endedWithASingularity);
-  findWidths(reebGraph);
+  pixelInfo.clear();
+  fit_component_widths(reebGraph);
 
   contractSingularityBranches(reebGraph);
   simpleThresholds(reebGraph);
@@ -86,7 +98,8 @@ Polylines vectorize_flow(const FlowInputs& in) {
   for (std::tie(eit, eend) = boost::edges(reebGraph); eit != eend; ++eit) {
     reebGraph[*eit].weight = 1;
   }
-  contractLoops(reebGraph, origMask, polys);
+  contract_unit_weight_loops(reebGraph, origMask, polys);
+  polys.clear();
 
   // (main() reads the keypoints from FILE.pts here; they arrive in `in`.)
 
@@ -130,6 +143,11 @@ Polylines vectorize_flow(const FlowInputs& in) {
     }
   }
 
+  Xextended.resize(0);
+  newIndices.resize(0, 0);
+  X.resize(0);
+  indices.resize(0, 0);
+
   // set to true if you want to scale the framefield outside the original mask
   bool scale_ff = true;
   if (scale_ff) {
@@ -148,11 +166,8 @@ Polylines vectorize_flow(const FlowInputs& in) {
     }
   }
 
-  FrameFieldFlow fff(c0, c2, reebGraph);
-  std::cout << "\n\n\n FRAME FIELD " << (c0 - c2).lpNorm<1>() << "\n";
-  for (size_t i = 0; i < 5 && i < static_cast<size_t>(m); ++i) {
-    std::cout << c0(i, 0) << " - " << c2(i, 0) << "\n";
-  }
+  fullImageMask.release();
+  FrameFieldFlow fff(c0, c2, width_snapshot(reebGraph));
   std::vector<cv::Point2d> newlyAddedIntersections;
   std::vector<std::vector<vertex_descriptor>> finalchains, allowedChains;
   std::map<int, int> keypointToValenceMap;
@@ -178,18 +193,25 @@ Polylines vectorize_flow(const FlowInputs& in) {
 
   std::cout << "Starting FLOW in parallel with " << flowIterations
             << " iterations" << std::endl;
-#pragma omp parallel for
+  FrameFieldFlow smoothing_field(c0, c2, width_snapshot(reebGraph));
+  std::exception_ptr smoothing_error;
+#pragma omp parallel for schedule(dynamic, 1)
   for (int i = 0; i < initialPolys.size(); ++i) {
-    MyPolyline pp;
-    FrameFieldFlow fff(c0, c2, reebGraph);
-    for (int j = 0; j < initialPolys[i].size(); ++j)
-      pp.push_back(
-          Eigen::Vector2d(initialPolys[i][j].y(), initialPolys[i][j].x()));
-
-    std::vector<MyPolyline> flowResult =
-        fff.flow(pp, distPerVertex[i], flowIterations, finalchains[i]);
-    smoothedCurves[i] = flowResult.back();
+    try {
+      MyPolyline pp;
+      pp.reserve(initialPolys[i].size());
+      for (auto point : initialPolys[i])
+        pp.emplace_back(point.y(), point.x());
+      auto result = smoothing_field.flow(pp, distPerVertex[i], flowIterations, finalchains[i]);
+      smoothedCurves[i] = std::move(result.back());
+    } catch (...) {
+#pragma omp critical
+      {
+        if (!smoothing_error) smoothing_error = std::current_exception();
+      }
+    }
   }
+  if (smoothing_error) std::rethrow_exception(smoothing_error);
   std::cout << "Done parallel flow \n";
 
   for (int i = 0; i < smoothedCurves.size(); ++i)

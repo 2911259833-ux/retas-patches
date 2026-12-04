@@ -4,6 +4,7 @@ import argparse
 import math
 import struct
 import subprocess
+from time import perf_counter
 from tempfile import TemporaryDirectory
 
 def bitmap(path, cross):
@@ -31,13 +32,39 @@ def strokes(file):
     assert offset == len(data)
     return curves
 
+def compare_sample(reference, candidate, sample, root):
+    runs = []
+    for exe, name in ((reference, "reference"), (candidate, "candidate")):
+        output = root / (name + ".lsv")
+        start = perf_counter()
+        subprocess.run([exe, sample, output], check=True)
+        runs.append((perf_counter() - start, strokes(output)))
+    (old_time, old), (new_time, new) = runs
+    assert len(old) == len(new), f"{sample}: path count changed"
+    max_displacement = 0.0
+    for before, after in zip(old, new):
+        assert len(before) == len(after), f"{sample}: point count changed"
+        assert math.dist(before[0], after[0]) < 1e-6 and math.dist(before[-1], after[-1]) < 1e-6
+        max_displacement = max(max_displacement, max(math.dist(a, b) for a, b in zip(before, after)))
+    print(f"{sample.name}: {old_time:.2f}s -> {new_time:.2f}s; "
+          f"{len(new)} paths; maximum displacement {max_displacement:.6f} source pixels")
+    assert max_displacement < .25, f"{sample}: displacement exceeded a quarter pixel"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
-    exe = parser.parse_args().executable.resolve(strict=True)
+    parser.add_argument("--reference", type=Path, help="Previous worker for a cold-run comparison")
+    parser.add_argument("--sample", type=Path, action="append", help="Representative layer BMP")
+    args = parser.parse_args()
+    if bool(args.reference) != bool(args.sample):
+        parser.error("--reference and --sample must be supplied together")
+    exe = args.executable.resolve(strict=True)
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         image, output = root / "input.bmp", root / "paths.lsv"
+        for sample in args.sample or []:
+            compare_sample(args.reference.resolve(strict=True), exe, sample.resolve(strict=True), root)
         bitmap(image, False)
         subprocess.run([exe, image, output], check=True, timeout=120)
         assert not strokes(output)
