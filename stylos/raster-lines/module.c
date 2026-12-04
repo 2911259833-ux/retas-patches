@@ -105,5 +105,6 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* p) {
     return FALSE;
   p->create_page = page;
   p->accept_page = accept_settings;
-  return host->provide(RETAS_RASTER_LINES, (void*)&api);
+  return host->provide(RETAS_RASTER_PREPARED, (void*)previously_prepared) &&
+         host->provide(RETAS_RASTER_LINES, (void*)&api);
 }

@@ -11,6 +11,10 @@ typedef struct {
   BOOL(WINAPI* chosen)(WCHAR executable[MAX_PATH], WCHAR cache[MAX_PATH]);
 } RetasRasterLines;
 
+/* Scheduling hint only. The selection worker still validates the actual pixels. */
+#define RETAS_RASTER_PREPARED "retas.raster-lines.prepared.v1"
+typedef BOOL (WINAPI* RetasRasterPrepared)(const WCHAR* path);
+
 #define RETAS_LINE_TOOL "retas.line-tool.v1"
 /* UI thread. Returns TRUE after setting the active selection pane's cursor
    when it owns the pointer over this view (including a captured stroke). */

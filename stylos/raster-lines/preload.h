@@ -13,6 +13,18 @@ typedef struct Pending {
   BY_HANDLE_FILE_INFORMATION identity;
 } Pending;
 static Pending* queue;
+static struct {
+  WCHAR path[MAX_PATH];
+  int method;
+} prepared_cels[128];
+static unsigned prepared_next;
+static BOOL WINAPI previously_prepared(const WCHAR* path) {
+  for (unsigned i = 0; i < ARRAYSIZE(prepared_cels); ++i)
+    if (prepared_cels[i].method == index_of_saved() &&
+        !_wcsicmp(path, prepared_cels[i].path))
+      return TRUE;
+  return FALSE;
+}
 static const RetasBackgroundTasks* scheduler;
 static BOOL(WINAPI* loading)(void);
 static const RetasCelCanvas* canvases;
@@ -223,6 +235,11 @@ static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
       }
     } else
       s = TaskCancelled;
+    if (s == TaskDone && !previously_prepared(p->path)) {
+      unsigned i = prepared_next++ % ARRAYSIZE(prepared_cels);
+      wcscpy(prepared_cels[i].path, p->path);
+      prepared_cels[i].method = index_of_saved();
+    }
     if (p->job)
       CloseHandle(p->job);
     if (p->process)

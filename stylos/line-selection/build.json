@@ -13,6 +13,7 @@
     "advapi32"
   ],
   "runtimeBuild": "Build.ps1",
+  "notices": ["PERFORMANCE.md"],
   "workerBuild": {
     "script": "build_worker.py",
     "directory": "line-worker",

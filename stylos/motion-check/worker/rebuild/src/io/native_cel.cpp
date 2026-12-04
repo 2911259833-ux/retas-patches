@@ -1,4 +1,5 @@
 #include "retas/cel_preview_decode.hpp"
+#include "retas/cel_layer_record.hpp"
 #include <cmath>
 #include "native_vector_canonical.hpp"
 #include "../core/native_storage.hpp"
@@ -186,6 +187,10 @@ static DocumentData read_cel(std::span<const std::uint8_t> bytes,bool preview){
     d.layer_suffix=layers.rest();d.trailing=r.rest();
     if(preview)return d;
     d.original=std::make_shared<Bytes>(bytes.begin(),bytes.end());d.original_content=std::make_shared<const DocumentData>(d);return d;
+}
+// Native RCArchive expects the length-delimited layer record used in CEL files.
+Bytes encode_cel_layer_record(const Layer& item) {
+    Writer record; record.section(layer(item,1,{})); return std::move(record.data);
 }
 DocumentData decode_cel(std::span<const std::uint8_t> bytes){return read_cel(bytes,false);}
 DocumentData decode_cel_for_preview(std::span<const std::uint8_t> bytes){return read_cel(bytes,true);}

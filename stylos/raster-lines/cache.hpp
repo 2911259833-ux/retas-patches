@@ -65,7 +65,8 @@ inline void trim_cache(const fs::path& session) {
   std::vector<std::pair<fs::file_time_type, fs::path>> entries;
   uintmax_t total = 0;
   for (auto& row : fs::directory_iterator(session, ec))
-    if (row.path().extension() == L".lsv") {
+    if (row.path().extension() == L".lsv" ||
+        row.path().extension() == L".lsh") {
       auto size = row.file_size(ec);
       if (ec)
         continue;
@@ -84,10 +85,12 @@ inline void trim_cache(const fs::path& session) {
   }
 }
 inline std::string cached_lines(const Frame& frame, const std::wstring& method,
-                                const fs::path& dir) {
+                                const fs::path& dir, fs::path* entry = nullptr,
+                                bool only_cached = false) {
   auto id = raster_key(frame, method);
   fs::create_directories(dir);
   auto file = dir / (id + L".lsv");
+  if (entry) *entry = file;
   HANDLE lock =
       CreateMutexW(NULL, FALSE, (L"Local\\StylosRaster-" + id).c_str());
   if (!lock)
@@ -110,6 +113,8 @@ inline std::string cached_lines(const Frame& frame, const std::wstring& method,
     if (f.read(s.data(), s.size()) && !s.compare(0, 4, "LSV1"))
       return s;
   }
+  if (only_cached)
+    throw std::runtime_error("Edited layer has no prepared cache");
   auto bytes = recognize(frame, method.c_str(), dir);
   auto temp = file;
   temp += L".new";

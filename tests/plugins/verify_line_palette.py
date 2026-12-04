@@ -90,7 +90,7 @@ def verify_cursor(canvas):
     assert probe(2) == 3
 
 
-def verify(executable, source, region, key, probe, hover_span, cursor_probe):
+def verify(executable, source, region, key, probe, hover_span, cursor_probe, prepared=False):
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder)
         drawing = directory / source.name
@@ -123,14 +123,24 @@ def verify(executable, source, region, key, probe, hover_span, cursor_probe):
             assert user.IsWindowVisible(button)
             wait(lambda: user.IsWindowEnabled(button))
             assert user.GetMenuState(user.GetMenu(frame), COMMAND, 0) == -1
-            if key and cursor_probe:
+            if prepared:
+                warm = wait(lambda: user.FindWindowExW(canvas, None, PANE, None), 90)
+                surface = wait(lambda: user.FindWindowExW(warm, None, SURFACE, None), 90)
+                wait(lambda: user.GetPropW(surface, "StylosLineSelectionReady"), 90)
+                assert not user.IsWindowVisible(warm)
+                activated = time.perf_counter()
+            if key and (cursor_probe or prepared):
                 user.PostMessageW(canvas, 0x100, ord(key.upper()), 1)
                 user.PostMessageW(canvas, 0x101, ord(key.upper()), 0xc0000001)
             else:
                 user.SendMessageW(button, 0xf5, 0, 0)  # BM_CLICK
             def current_pane():
-                return user.FindWindowExW(canvas, None, PANE, None)
+                pane = user.FindWindowExW(canvas, None, PANE, None)
+                return pane if pane and user.IsWindowVisible(pane) else None
             pane = wait(current_pane)
+            if prepared:
+                assert pane == warm and user.IsWindowVisible(surface)
+                print(f"Prepared surface activated in {(time.perf_counter()-activated)*1000:.1f} ms", flush=True)
             assert user.SendMessageW(button, 0xf0, 0, 0) == 1  # BM_GETCHECK
             user.SendMessageW(button, 0xf5, 0, 0)
             assert current_pane() == pane
@@ -201,5 +211,6 @@ if __name__=="__main__":
                         help="Check viewport anchoring and measure hover on a fixture with a known long stroke")
     parser.add_argument("--cursor-probe", action="store_true",
                         help="Verify Alt hover and captured strokes using the line cursor test plugin")
+    parser.add_argument("--prepared", action="store_true", help="Wait for background selection preparation and check reuse of its surface")
     args=parser.parse_args()
-    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe,args.hover_span,args.cursor_probe)
+    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe,args.hover_span,args.cursor_probe,args.prepared)

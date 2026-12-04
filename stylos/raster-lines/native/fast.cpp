@@ -56,7 +56,20 @@ int classify_tiles(const cv::Mat& gray, Raster& r, ClassifyRow kernel) {
   cv::subtract(cv::Scalar::all(255), detail, detail);
   // Closing alone would erase the interior of a stroke wider than its window.
   cv::Mat deep_ink;
-  cv::compare(gray, cv::Scalar(165), deep_ink, cv::CMP_LT);
+  // Scanned timing sheets can use blue paper. Anchor the wide-stroke
+  // threshold to the paper tone so its entire textured surface is not ink.
+  std::array<unsigned, 256> tones{};
+  unsigned samples = 0;
+  for (int y = 0; y < r.h; y += 8)
+    for (int x = 0; x < r.w; x += 8) {
+      ++tones[gray.ptr<Byte>(y)[x]];
+      ++samples;
+    }
+  unsigned cumulative = 0;
+  int paper = 0;
+  while (paper < 255 && (cumulative += tones[paper]) * 100 < samples * 85)
+    ++paper;
+  cv::compare(gray, cv::Scalar(std::max(0, paper - 90)), deep_ink, cv::CMP_LT);
   gray.copyTo(detail, deep_ink);
   cv::Mat1b dark(rows, cols), local_min;
   for (int y = 0; y < rows; ++y)

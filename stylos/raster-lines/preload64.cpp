@@ -1,9 +1,10 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "../line-selection/hit_cache.hpp"
 #include "cache.hpp"
-#include "retas/cel_preview_decode.hpp"
 #include "retas/batch_image_codec.hpp"
+#include "retas/cel_preview_decode.hpp"
 int wmain(int argc, wchar_t** argv) {
   if (argc < 5 || argc > 7)
     return 2;
@@ -39,7 +40,11 @@ int wmain(int argc, wchar_t** argv) {
       doc.current_layer = int(i);
       layer.common.flags[1] = 1;
       layer.common.opacity = 100;
-      inbetween::cached_lines(inbetween::Frame(doc), argv[3], argv[4]);
+      inbetween::Frame image(doc);
+      std::filesystem::path entry;
+      auto lines = inbetween::cached_lines(image, argv[3], argv[4], &entry);
+      inbetween::prepare_hits(image, entry, lines);
+      inbetween::trim_cache(entry.parent_path());
       layer.common.flags[1] = 0;
     }
     return 0;

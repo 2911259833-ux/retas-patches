@@ -31,8 +31,7 @@ static BOOL available_view(void) {
 static BOOL activate_tool(void) {
   if (state && active(view_of(current_canvas())))
     return TRUE;
-  if (state)
-    stop();
+  if (state && !standby) stop();
   if (!available_view())
     return FALSE;
   start(FALSE, NULL);
@@ -116,7 +115,7 @@ static void migrate_chord(void) {
 static void sync_button(void) {
   if (!palette_button)
     return;
-  BOOL on = state != NULL;
+  BOOL on = state != NULL && !standby;
   BOOL enabled = on || available_view();
   if (!!IsWindowEnabled(palette_button) != enabled)
     EnableWindow(palette_button, enabled);
@@ -139,7 +138,7 @@ static LRESULT CALLBACK palette_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     sync_button();
     return 0;
   }
-  if (m == WM_LBUTTONDOWN && state) {
+  if (m == WM_LBUTTONDOWN && state && !standby) {
     // The palette itself receives clicks on native tools, including a second
     // click on the brush that was selected before entering line selection.
     stop();

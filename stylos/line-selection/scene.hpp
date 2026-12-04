@@ -1,6 +1,8 @@
 #pragma once
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 
 #include "../raster-lines/frame.hpp"
 #include "geometry.hpp"
@@ -70,10 +72,11 @@ inline std::vector<Path> vector_paths(const retas::Layer& layer) {
   }
   return paths;
 }
-inline std::vector<Path> read_paths(std::istream& f) {
+inline std::vector<Path> read_paths(std::string_view bytes) {
   auto read = [&](void* out, size_t n) {
-    if (!f.read((char*)out, n))
-      throw std::runtime_error("Incomplete line stream");
+    if (n > bytes.size()) throw std::runtime_error("Incomplete line stream");
+    std::memcpy(out, bytes.data(), n);
+    bytes.remove_prefix(n);
   };
   uint32_t magic, count;
   read(&magic, 4);
@@ -81,6 +84,9 @@ inline std::vector<Path> read_paths(std::istream& f) {
   if (magic != 0x3156534c || count > 500000)
     throw std::runtime_error("Invalid line stream");
   std::vector<Path> paths;
+  if (count > bytes.size() / (sizeof(uint32_t) + 2 * sizeof(Point)))
+    throw std::runtime_error("Incomplete stroke directory");
+  paths.reserve(count);
   size_t total = 0;
   for (uint32_t i = 0; i < count; ++i) {
     uint32_t n;
@@ -92,8 +98,7 @@ inline std::vector<Path> read_paths(std::istream& f) {
     read(p.data(), n * sizeof(Point));
     paths.push_back(std::move(p));
   }
-  if (f.peek() != EOF)
-    throw std::runtime_error("Trailing stroke data");
+  if (!bytes.empty()) throw std::runtime_error("Trailing stroke data");
   return paths;
 }
 inline void write_paths(std::ostream& f, const std::vector<Path>& paths) {

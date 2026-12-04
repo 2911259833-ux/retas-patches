@@ -8,10 +8,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
-
 #include <windowsx.h>
 
 #include "../../better-canvas/CanvasView.h"
+#include "../../retas-devkit/background_tasks.h"
+#include "../../retas-devkit/cel_canvas.h"
 #include "../../retas-devkit/line_selection.h"
 #include "../../retas-devkit/modifiers.h"
 #include "host_snapshot.h"
@@ -22,12 +23,25 @@ static HMODULE module;
 static HWND frame, canvas, input_pane, loading_notice;
 static HANDLE mapping, process, process_job;
 static LineDisplay* state;
+static BOOL standby, standby_dirty;
+static DWORD warm_epoch, warm_ticket;
+static BOOL promoted_pending;
+static const RetasBackgroundTasks* warm_tasks;
+static void finish_preparation(TaskState result) {
+  if (warm_ticket) {
+    warm_tasks->finish(warm_ticket, result);
+    warm_tasks->release(warm_ticket);
+    warm_ticket = 0;
+  }
+}
 static BYTE *document, *layer, *history_item;
 static int history_cursor;
 static const WCHAR prefs[] = L"Software\\RETAS\\Stylos\\LineSelection";
 static DWORD opacity = 60, invert, raster = 1, serial;
 static BYTE* selection;
 static DWORD selected_bytes;
+static BYTE *selected_doc, *selected_layer, *selected_item;
+static int selected_cursor;
 static UINT temporary_mask;
 static BOOL framing, used_alt;
 static BYTE* underlying_tool;
@@ -73,16 +87,23 @@ static BOOL valid_context(BYTE* view) {
          history(document, &item) == history_cursor && item == history_item;
 }
 static BOOL WINAPI active(BYTE* view) {
-  return state && canvas && view == view_of(canvas) && valid_context(view);
+  return state && !standby && canvas && view == view_of(canvas) &&
+         valid_context(view);
 }
 static const void* WINAPI selected(BYTE* view, DWORD* size) {
   if (!size)
     return NULL;
-  *size = valid_context(view) ? selected_bytes : 0;
+  BYTE* doc = ptr(view, 0xac);
+  BYTE* item = NULL;
+  *size = selected_bytes && doc && doc == selected_doc &&
+          current_layer(doc) == selected_layer && history(doc, &item) == selected_cursor && item == selected_item
+              ? selected_bytes : 0;
   return *size ? selection : NULL;
 }
 static const RetasLineTool tool = {active, selected};
 static void stop(void) {
+  if (state && !standby) ++warm_epoch;
+  promoted_pending = FALSE;
   if (process_job)
     CloseHandle(process_job);
   if (process)
@@ -91,6 +112,8 @@ static void stop(void) {
     UnmapViewOfFile(state);
     state = NULL;
   }
+  finish_preparation(TaskCancelled);
+  standby = FALSE;
   framing = FALSE;
   if (mapping)
     CloseHandle(mapping);
@@ -304,6 +327,10 @@ static void display(BYTE* view) {
 }
 static LRESULT CALLBACK view_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
                                   UINT_PTR id, DWORD_PTR data) {
+  if (standby && w == canvas &&
+      (msg == WM_PAINT || msg == WM_COMMAND || msg == WM_LBUTTONDOWN ||
+       msg == WM_POINTERDOWN))
+    standby_dirty = TRUE;
   LRESULT result = DefSubclassProc(w, msg, wp, lp);
   if (canvas == w && state && (msg == WM_PAINT || msg == WM_SIZE ||
       msg == WM_HSCROLL || msg == WM_VSCROLL || msg == WM_MOUSEWHEEL ||
@@ -325,26 +352,71 @@ static BOOL line_source(BYTE* owner, WCHAR backend[MAX_PATH],
   const RetasRasterLines* methods = runtime->service(RETAS_RASTER_LINES);
   return methods && methods->chosen(backend, cache_dir);
 }
-static void start(BOOL held, const RECT* region) {
+static void promote(BYTE* view, BOOL held) {
+  standby = FALSE;
+  temporary_mask = held ? keys() : 0;
+  underlying_tool = native_tool();
+  free(selection);
+  selection = NULL;
+  selected_bytes = 0;
+  if (process) SetPriorityClass(process, NORMAL_PRIORITY_CLASS);
+  display(view);
+  HWND surface =
+      FindWindowExW(input_pane, NULL, L"StylosLineSelectionSurface", NULL);
+  promoted_pending = surface == NULL;
+  if (warm_ticket)
+    finish_preparation(surface && GetPropW(surface, L"StylosLineSelectionReady")
+                           ? TaskDone
+                           : TaskCancelled);
+  if (surface && loading_notice) {
+    DestroyWindow(loading_notice);
+    loading_notice = NULL;
+  }
+  ShowWindow(input_pane, SW_SHOWNOACTIVATE);
+  hover_at_cursor(input_pane);
+  sync_button();
+}
+static void start_impl(BOOL held, const RECT* region, BOOL warm) {
   HWND w = current_canvas();
   BYTE* view = view_of(w);
   BYTE* doc = ptr(view, 0xac);
   BYTE* owner = current_layer(doc);
   if (!owner)
     return;
+  if (!warm && !standby) finish_preparation(TaskCancelled);
   WCHAR backend[MAX_PATH] = L"", cache_dir[MAX_PATH] = L"";
   if (!line_source(owner, backend, cache_dir)) {
-    if (!held)
+    if (!held && !warm)
       MessageBoxW(frame, L"当前图层需要启用位图线条识别和光栅图层选项。",
                   L"线条选中", MB_OK);
+    return;
+  }
+  BOOL reuse = standby && !region && w == canvas && valid_context(view) &&
+               !wcscmp(backend, state->method) &&
+               WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+  if (reuse && !standby_dirty) {
+    promote(view, held);
     return;
   }
   Job job = {0};
   if (!capture_image(&job, doc) || job.geometry_size > 256u * 1024 * 1024) {
     HeapFree(GetProcessHeap(), 0, job.geometry);
-    MessageBoxW(frame, L"无法读取当前胶片快照。", L"线条选中", MB_OK);
+    if (!warm)
+      MessageBoxW(frame, L"无法读取当前胶片快照。", L"线条选中", MB_OK);
     return;
   }
+  if (standby) {
+    BOOL match = reuse && (DWORD)state->snapshot_bytes == job.geometry_size &&
+                 !memcmp(state + 1, job.geometry, job.geometry_size);
+    if (match) {
+      HeapFree(GetProcessHeap(), 0, job.geometry);
+      promote(view, held);
+      return;
+    }
+    stop();
+  }
+  standby = warm;
+  standby_dirty = FALSE;
   WCHAR name[96];
   swprintf(name, 96, L"Local\\StylosLines-%lu-%lu-%lu", GetCurrentProcessId(),
            GetTickCount(), ++serial);
@@ -356,9 +428,10 @@ static void start(BOOL held, const RECT* region) {
     stop();
     return;
   }
-  input_pane = CreateWindowExW(
-      WS_EX_TRANSPARENT | WS_EX_NOPARENTNOTIFY, L"StylosLineSelectionInput",
-      L"", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1, w, NULL, module, NULL);
+  input_pane = CreateWindowExW(WS_EX_TRANSPARENT | WS_EX_NOPARENTNOTIFY,
+                               L"StylosLineSelectionInput", L"",
+                               WS_CHILD | (warm ? 0 : WS_VISIBLE), 0, 0, 1, 1,
+                               w, NULL, module, NULL);
   if (!input_pane) {
     HeapFree(GetProcessHeap(), 0, job.geometry);
     stop();
@@ -384,9 +457,11 @@ static void start(BOOL held, const RECT* region) {
   wcscpy(state->cache, cache_dir);
   memcpy(state + 1, job.geometry, job.geometry_size);
   HeapFree(GetProcessHeap(), 0, job.geometry);
-  free(selection);
-  selection = NULL;
-  selected_bytes = 0;
+  if (!warm) {
+    free(selection);
+    selection = NULL;
+    selected_bytes = 0;
+  }
   canvas = w;
   document = doc;
   layer = owner;
@@ -401,7 +476,7 @@ static void start(BOOL held, const RECT* region) {
     return;
   }
   wcscpy(leaf + 1, L"StylosLineSelection64.exe");
-  swprintf(cmd, 512, L"\"%ls\" \"%ls\"", exe, name);
+  swprintf(cmd, 512, L"\"%ls\" \"%ls\"%ls", exe, name, warm ? L" --warm" : L"");
   STARTUPINFOW si = {sizeof(si)};
   PROCESS_INFORMATION pi = {0};
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
@@ -410,11 +485,14 @@ static void start(BOOL held, const RECT* region) {
   if (!process_job ||
       !SetInformationJobObject(process_job, JobObjectExtendedLimitInformation,
                                &limits, sizeof(limits)) ||
-      !CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL,
-                      &si, &pi)) {
+      !CreateProcessW(
+          exe, cmd, NULL, NULL, FALSE,
+          CREATE_SUSPENDED | (warm ? BELOW_NORMAL_PRIORITY_CLASS : 0), NULL,
+          NULL, &si, &pi)) {
     stop();
-    MessageBoxW(frame, L"无法启动 StylosLineSelection64.exe。", L"线条选中",
-                MB_OK);
+    if (!warm)
+      MessageBoxW(frame, L"无法启动 StylosLineSelection64.exe。", L"线条选中",
+                  MB_OK);
     return;
   }
   process = pi.hProcess;
@@ -431,10 +509,82 @@ static void start(BOOL held, const RECT* region) {
   underlying_tool = native_tool();
   sync_button();
 }
+static void start(BOOL held, const RECT* region) {
+  start_impl(held, region, FALSE);
+}
 #include "palette.h"
+#include "trace_command.h"
+static void warm_active_canvas(BYTE* view) {
+  static DWORD checked, attempt_epoch;
+  static BYTE *last_doc, *last_layer, *last_item;
+  static int last_cursor;
+  static HWND last_window;
+  static WCHAR last_method[MAX_PATH];
+  DWORD now = GetTickCount();
+  if (now - checked < 250 || GetCapture() || keys() || !IsWindowEnabled(frame))
+    return;
+  checked = now;
+  const RetasCelCanvas* canvases = runtime->service(RETAS_CEL_CANVAS);
+  RetasRasterPrepared ready = runtime->service(RETAS_RASTER_PREPARED);
+  BOOL(WINAPI * loading)(void) = runtime->service(RETAS_CEL_LOADING);
+  RetasCanvasInfo info;
+  if (!ready || !canvases || (loading && loading()) ||
+      !canvases->active(&info) || info.window != current_canvas() ||
+      !ready(info.active)) {
+    finish_preparation(TaskCancelled);
+    return;
+  }
+  BYTE *doc = ptr(view, 0xac), *owner = current_layer(doc), *item = NULL;
+  WCHAR method[MAX_PATH] = L"", dir[MAX_PATH] = L"";
+  if (!owner || !line_source(owner, method, dir) || !method[0]) {
+    finish_preparation(TaskCancelled);
+    return;
+  }
+  int cursor = history(doc, &item);
+  if (attempt_epoch == warm_epoch && info.window == last_window &&
+      last_doc == doc && last_layer == owner && last_item == item &&
+      last_cursor == cursor && !wcscmp(last_method, method)) {
+    finish_preparation(TaskCancelled);
+    return;
+  }
+  warm_tasks = runtime->service(RETAS_BACKGROUND_TASKS);
+  if (!warm_tasks) return;
+  if (!warm_ticket)
+    warm_ticket =
+        warm_tasks->enqueue(L"raster-lines", L"准备当前胶片选线", -1, 1, 0, 1);
+  if (!warm_ticket) return;
+  TaskBudget grant;
+  TaskState status = warm_tasks->acquire(warm_ticket, &grant);
+  if (status == TaskQueued) return;
+  if (status != TaskGranted) {
+    finish_preparation(TaskCancelled);
+    return;
+  }
+  warm_tasks->progress(warm_ticket, 0, 1, L"准备悬停和点选");
+  attempt_epoch = warm_epoch;
+  last_window = info.window;
+  last_doc = doc;
+  last_layer = owner;
+  last_item = item;
+  last_cursor = cursor;
+  wcscpy(last_method, method);
+  start_impl(FALSE, NULL, TRUE);
+  if (!state) finish_preparation(TaskFailed);
+}
 static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
                                    UINT_PTR id, DWORD_PTR data) {
-  if (m == LINE_REGION && state && (HWND)wp == input_pane &&
+  if (standby && m == WM_COMMAND && LOWORD(wp) != LINE_TOGGLE)
+    standby_dirty = TRUE;
+  if (m == WM_COMMAND && LOWORD(wp) == LINE_TRACE) {
+    begin_trace();
+    return 0;
+  }
+  if (m == WM_INITMENUPOPUP) {
+    LRESULT result = DefSubclassProc(w, m, wp, lp);
+    trace_menu();
+    return result;
+  }
+  if (m == LINE_REGION && state && !standby && (HWND)wp == input_pane &&
       valid_context(view_of(canvas))) {
     BOOL held = temporary_mask != 0;
     RECT region = requested_region;
@@ -442,7 +592,7 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     start(held, &region);
     return 0;
   }
-  if (m == WM_KEYDOWN && wp == VK_ESCAPE && state) {
+  if (m == WM_KEYDOWN && wp == VK_ESCAPE && state && !standby) {
     stop();
     return 0;
   }
@@ -454,7 +604,8 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     stop();
     return 0;
   }
-  if (m == WM_COPYDATA && state && process && valid_context(view_of(canvas))) {
+  if (m == WM_COPYDATA && state && !standby && process &&
+      valid_context(view_of(canvas))) {
     COPYDATASTRUCT* packet = (void*)lp;
     DWORD pid = 0;
     GetWindowThreadProcessId((HWND)wp, &pid);
@@ -469,17 +620,62 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
       free(selection);
       selection = copy;
       selected_bytes = packet->cbData;
+      selected_doc = document;
+      selected_layer = layer;
+      selected_cursor = history_cursor;
+      selected_item = history_item;
       return TRUE;
     }
   }
   if (m == WM_TIMER && wp == LINE_TOGGLE) {
+    poll_trace();
     if (!palette)
       EnumThreadWindows(GetCurrentThreadId(), attach_palette, 0);
     BYTE* view = view_of(current_canvas());
-    if (state) {
+    if (standby) {
+      BOOL(WINAPI * loading)(void) = runtime->service(RETAS_CEL_LOADING);
+      if (loading && loading()) {
+        ++warm_epoch;
+        stop();
+        return 0;
+      }
+      if (warm_ticket) {
+        HWND surface = FindWindowExW(input_pane, NULL,
+                                     L"StylosLineSelectionSurface", NULL);
+        TaskState job = warm_tasks->acquire(warm_ticket, NULL);
+        if (job == TaskStopping || job == TaskCancelled) {
+          stop();
+          return 0;
+        }
+        if (surface && GetPropW(surface, L"StylosLineSelectionReady"))
+          finish_preparation(TaskDone);
+      }
+      if (!state || current_canvas() != canvas || !valid_context(view) ||
+          WaitForSingleObject(process, 0) != WAIT_TIMEOUT)
+        stop();
+      else {
+        WCHAR method[MAX_PATH] = L"", dir[MAX_PATH] = L"";
+        if (!line_source(layer, method, dir) || wcscmp(method, state->method))
+          stop();
+        else if (keys() && GetForegroundWindow() == frame) {
+          const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
+          if (mods &&
+              mods->resolve(view, mods->pressed()) == RETAS_LINE_TOOL_ID)
+            start(TRUE, NULL);
+        }
+      }
+    } else if (state) {
+      if (promoted_pending &&
+          WaitForSingleObject(process, 0) == WAIT_OBJECT_0 &&
+          valid_context(view)) {
+        stop();
+        start(FALSE, NULL);
+        return 0;
+      }
       if (loading_notice &&
           FindWindowExW(input_pane, NULL, L"StylosLineSelectionSurface",
                         NULL)) {
+        promoted_pending = FALSE;
         DestroyWindow(loading_notice);
         loading_notice = NULL;
         hover_at_cursor(input_pane);
@@ -503,12 +699,19 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
       if (mods && mods->resolve(view, mods->pressed()) == RETAS_LINE_TOOL_ID)
         start(TRUE, NULL);
     }
+    if (!state) {
+      if (view && !trace_job.process)
+        warm_active_canvas(view);
+      else
+        finish_preparation(TaskCancelled);
+    }
     sync_button();
     return 0;
   }
   if (m == WM_ACTIVATEAPP && !wp) used_alt = FALSE;
   if (m == WM_NCDESTROY) {
     stop();
+    finish_trace();
     KillTimer(w, LINE_TOGGLE);
     RemoveWindowSubclass(w, frame_proc, id);
     frame = NULL;
@@ -522,7 +725,13 @@ static BOOL line_key_target(HWND target) {
   return (target == frame || target == palette_button) && cursor_in_pane(input_pane, &p);
 }
 static void WINAPI message(MSG* msg) {
-  if (state && msg->wParam == VK_MENU &&
+  if (standby && msg->hwnd != palette_button &&
+      (msg->message == WM_LBUTTONDOWN || msg->message == WM_POINTERDOWN ||
+       msg->message == WM_RBUTTONDOWN || msg->message == WM_PASTE ||
+       msg->message == WM_CUT || msg->message == WM_CLEAR ||
+       (msg->message == WM_KEYDOWN && (DWORD)msg->wParam != LOBYTE(chord))))
+    standby_dirty = TRUE;
+  if (state && !standby && msg->wParam == VK_MENU &&
       (msg->message == WM_SYSKEYDOWN || msg->message == WM_KEYDOWN) &&
       line_key_target(msg->hwnd) && sample_modes(view_of(canvas), 0)) {
     refresh_cursor(view_of(canvas));
@@ -540,12 +749,14 @@ static void WINAPI message(MSG* msg) {
     msg->message = WM_NULL;
     return;
   }
-  if (state && msg->message == WM_KEYDOWN && msg->wParam == VK_ESCAPE) {
+  if (state && !standby && msg->message == WM_KEYDOWN &&
+      msg->wParam == VK_ESCAPE) {
     stop();
     msg->message = WM_NULL;
     return;
   }
-  if (state && msg->message == WM_KEYDOWN && msg->wParam != VK_ESCAPE &&
+  if (state && !standby && msg->message == WM_KEYDOWN &&
+      msg->wParam != VK_ESCAPE &&
       (msg->hwnd == frame || msg->hwnd == canvas || msg->hwnd == palette ||
        IsChild(canvas, msg->hwnd))) {
     const RetasShortcutsV2* shortcuts =
@@ -568,6 +779,7 @@ static void WINAPI message(MSG* msg) {
   if (!SetWindowSubclass(w, frame_proc, LINE_TOGGLE, 0))
     return;
   frame = w;
+  trace_menu();
   EnumThreadWindows(GetCurrentThreadId(), attach_palette, 0);
   SetTimer(w, LINE_TOGGLE, 32, NULL);
   migrate_chord();
@@ -575,6 +787,9 @@ static void WINAPI message(MSG* msg) {
 static INT_PTR CALLBACK page_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m != WM_INITDIALOG)
     return FALSE;
+  WCHAR width[32];
+  swprintf(width, 32, L"%.3f", trace_microns / 1000.);
+  SetDlgItemTextW(w, 4060, width);
   SetDlgItemInt(w, 402, opacity, FALSE);
   CheckDlgButton(w, 403, invert);
   CheckDlgButton(w, 404, raster);
@@ -589,6 +804,14 @@ static HWND WINAPI page(HWND parent, RECT r) {
   return p;
 }
 static void WINAPI accept_settings(HWND p) {
+  WCHAR width[48], *end;
+  GetDlgItemTextW(p, 4060, width, 48);
+  double mm = wcstod(width, &end);
+  if (end != width && !*end && mm >= .001 && mm <= 100) {
+    trace_microns = (DWORD)(mm * 1000 + .5);
+    RegSetKeyValueW(HKEY_CURRENT_USER, prefs, L"TraceWidthMicrons", REG_DWORD,
+                    &trace_microns, 4);
+  }
   BOOL ok;
   UINT value = GetDlgItemInt(p, 402, &ok, FALSE);
   if (ok)
@@ -621,11 +844,16 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* plugin) {
   RegGetValueW(HKEY_CURRENT_USER, prefs, L"Raster", RRF_RT_REG_DWORD, NULL,
                &raster, &n);
   opacity = min(100, opacity);
+  RegGetValueW(HKEY_CURRENT_USER, prefs, L"TraceWidthMicrons", RRF_RT_REG_DWORD,
+               NULL, &trace_microns, &n);
+  if (trace_microns < 1 || trace_microns > 100000) trace_microns = 200;
   runtime = host;
   chord_saved =
       RegGetValueW(HKEY_CURRENT_USER, prefs, L"ToolChord", RRF_RT_REG_DWORD,
                    NULL, &chord, &n) == ERROR_SUCCESS;
   const RetasShortcuts* keys_api = host->service(RETAS_SHORTCUT_SERVICE);
+  if (keys_api && !keys_api->link(LINE_TRACE, "AutoTraceVectorLines"))
+    return FALSE;
   const RetasToolShortcut shortcut = {LINE_TOGGLE, L"线条选中", read_chord,
                                       valid_chord, save_chord,  0};
   if (keys_api && !keys_api->control(&shortcut, invoke_tool))

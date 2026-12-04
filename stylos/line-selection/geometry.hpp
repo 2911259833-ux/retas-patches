@@ -331,6 +331,58 @@ class Graph {
       }
     return result;
   }
+  // All 16 adjacent pixel centers share candidate cells. Only segments whose
+  // expanded bounds meet this scanline can improve a lane's current distance.
+  void pixel_hits(int x, int y, unsigned wanted, Hit (&hits)[16]) const {
+    for (int radius : {8, 32}) {
+      if (!wanted) return;
+      double best[16];
+      unsigned ambiguous = 0;
+      std::fill_n(best, 16, double(radius * radius));
+      Cell lo = cell({x + .5 - radius, y + .5 - radius}, 16),
+           hi = cell({x + 15.5 + radius, y + .5 + radius}, 16);
+      for (int cy = lo.second - 1; cy <= hi.second + 1; ++cy)
+        for (int cx = lo.first - 1; cx <= hi.first + 1; ++cx) {
+          auto it = search.find({cx, cy});
+          if (it == search.end()) continue;
+          for (int index : it->second) {
+            auto [id, i] = samples[index];
+            const auto& line = lines[id];
+            Point a = line.points[i - 1], b = line.points[i], v = b - a;
+            if (y + .5 < std::min(a.y, b.y) - radius ||
+                y + .5 > std::max(a.y, b.y) + radius)
+              continue;
+            int begin = std::max(
+                0, int(std::ceil(std::min(a.x, b.x) - radius - x - .5)));
+            int end = std::min(
+                15, int(std::floor(std::max(a.x, b.x) + radius - x - .5)));
+            if (begin > end) continue;
+            double vv = dot(v, v);
+            for (int lane = begin; lane <= end; ++lane) {
+              unsigned bit = 1u << lane;
+              if (!(wanted & bit)) continue;
+              Point p{x + lane + .5, y + .5};
+              double t = std::clamp(dot(p - a, v) / vv, 0., 1.);
+              Point delta = p - (a + v * t);
+              double d = dot(delta, delta);
+              double pos = line.length[i - 1] +
+                           t * (line.length[i] - line.length[i - 1]);
+              if (d < best[lane]) {
+                best[lane] = d;
+                hits[lane] = {id, pos};
+                ambiguous &= ~bit;
+              } else if (d == best[lane] && hits[lane].line >= 0 &&
+                         (hits[lane].line != id || hits[lane].position != pos))
+                ambiguous |= bit;
+            }
+          }
+        }
+      for (int i = 0; i < 16; ++i) {
+        if (ambiguous & (1u << i)) hits[i] = hit({x + i + .5, y + .5}, radius);
+        if (hits[i].line >= 0) wanted &= ~(1u << i);
+      }
+    }
+  }
   Range whole(int i) const { return {i, 0, lines[i].length.back()}; }
   // Shortest connected interval between projected endpoints, including cycles.
   std::vector<Range> between(Hit a, Hit b) const {
