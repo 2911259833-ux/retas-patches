@@ -4,7 +4,7 @@ namespace inbetween {
 class Selection {
   const Graph& graph;
   Hit first, last, anchor;
-  bool dragging = false, moved = false, initial_toggle = false;
+  bool dragging = false, drawing = false, moved = false, initial_toggle = false;
   Point down{}, previous{};
   int expanded = -1;
   double direction = 0;
@@ -62,7 +62,8 @@ class Selection {
   explicit Selection(const Graph& graph) : graph(graph) {}
   auto& visible() const { return dragging && moved ? pending : saved; }
   Hit endpoint() const { return anchor; }
-  void begin(Point p, double radius, bool toggle) {
+  void begin(Point p, double radius, bool toggle, bool draw) {
+    drawing = draw;
     expanded = -1;
     direction = 0;
     first = last = graph.hit(p, radius);
@@ -73,7 +74,7 @@ class Selection {
     pending.clear();
   }
   void motion(Point p, double radius, bool toggle, double threshold) {
-    if (!dragging)
+    if (!dragging || !drawing)
       return;
     if (!moved && norm(p - down) < threshold)
       return;
@@ -102,7 +103,14 @@ class Selection {
       saved = pending;
       return true;
     }
-    auto h = graph.hit(p, radius);
+    if (drawing) {
+      if (first.line < 0 || inverted == toggle)
+        return false;
+      anchor = {};
+      saved = {graph.whole(first.line)};
+      return true;
+    }
+    auto h = first;  // Point selection stays anchored to the pen-down hit.
     if (h.line < 0) {
       anchor = {};
       saved.clear();

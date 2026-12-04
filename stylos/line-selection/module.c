@@ -29,10 +29,11 @@ static DWORD opacity = 60, invert, raster = 1, serial;
 static BYTE* selection;
 static DWORD selected_bytes;
 static UINT temporary_mask;
-static BOOL framing;
+static BOOL framing, used_alt;
 static BYTE* underlying_tool;
 static BYTE* native_tool(void);
 static void sync_button(void);
+static LRESULT CALLBACK view_proc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 static BYTE* ptr(BYTE* p, int off) {
   return p ? *(BYTE**)(p + off) : NULL;
 }
@@ -98,8 +99,10 @@ static void stop(void) {
     DestroyWindow(input_pane);
     input_pane = NULL;
   }
-  if (canvas && IsWindow(canvas))
+  if (canvas && IsWindow(canvas)) {
+    RemoveWindowSubclass(canvas, view_proc, LINE_TOGGLE);
     InvalidateRect(canvas, NULL, FALSE);
+  }
   process_job = process = mapping = NULL;
   state = NULL;
   canvas = NULL;
@@ -111,14 +114,59 @@ static UINT keys(void) {
   return (GetKeyState(VK_CONTROL) < 0) | ((GetKeyState(VK_SHIFT) < 0) << 1) |
          ((GetKeyState(VK_MENU) < 0) << 2) | ((GetKeyState(VK_SPACE) < 0) << 3);
 }
+static UINT sample_modes(BYTE* view, WPARAM mouse) {
+  const RetasModifiers* mods = runtime->service(RETAS_LINE_GESTURE_MODIFIERS);
+  UINT mask = mods ? mods->pressed() : keys();
+  if (mouse & MK_SHIFT) mask |= 2;
+  if (mouse & MK_CONTROL) mask |= 1;
+  if (mods) {
+    DWORD action = mods->resolve(view, mask);
+    return (action == ModLineToggle || action == ModLineDrawToggle ? LINE_ENDPOINT_TOGGLE : 0) |
+           (action == ModLineDraw || action == ModLineDrawToggle ? LINE_DRAW : 0);
+  }
+  const RetasModifiers* legacy = runtime->service(RETAS_LINE_MODIFIERS);
+  UINT precise = legacy ? legacy->resolve(view, mask & ~4u) == ModLineToggle : (mask & 2);
+  return (precise ? LINE_ENDPOINT_TOGGLE : 0) | (mask & 4 ? LINE_DRAW : 0);
+}
+static BOOL cursor_in_pane(HWND pane, POINT* p) {
+  if (!GetCursorPos(p)) return FALSE;
+  HWND target = WindowFromPoint(*p);
+  return (target == pane || IsChild(pane, target)) && ScreenToClient(pane, p);
+}
+static void hover_at_cursor(HWND pane) {
+  POINT p;
+  RECT bounds;
+  if (cursor_in_pane(pane, &p) &&
+      GetClientRect(pane, &bounds) && PtInRect(&bounds, p))
+    PostMessageW(pane, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+}
 #include "region.h"
 static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   HWND child = FindWindowExW(w, NULL, L"StylosLineSelectionSurface", NULL);
   static UINT32 pen_id;
   if (region_input(w, child, msg, lp))
     return 0;
+  if (child && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)) {
+    UINT modes = sample_modes(view_of(canvas), wp);
+    if (msg == WM_LBUTTONDOWN && modes && (keys() & 4)) used_alt = TRUE;
+    wp |= modes;
+  }
   switch (msg) {
+    case WM_NCHITTEST: {
+      const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
+      if (mods && !framing && GetCapture() != w) {
+        DWORD action = mods->resolve(view_of(canvas), mods->pressed());
+        if (action == 0x48414e44 /* HAND */ || action == ModRotate ||
+            action == ModDragZoom)
+          return HTTRANSPARENT;
+      }
+      return DefWindowProcW(w, msg, wp, lp);
+    }
+    case WM_POINTERLEAVE:
+      if (child && !pen_id) PostMessageW(child, WM_MOUSELEAVE, 0, 0);
+      return 0;
     case WM_POINTERDOWN:
+    case WM_POINTERENTER:
     case WM_POINTERUPDATE:
     case WM_POINTERUP: {
       UINT32 pointer = GET_POINTERID_WPARAM(wp);
@@ -164,7 +212,8 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       return TRUE;
     case WM_MOUSEMOVE: {
       TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, w, 0};
-      TrackMouseEvent(&track);
+      POINT p;
+      if (!pen_id && cursor_in_pane(w, &p)) TrackMouseEvent(&track);
       break;
     }
     case WM_LBUTTONDOWN:
@@ -183,7 +232,8 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CANCELMODE:
       break;
     case WM_MOUSEWHEEL:
-      return SendMessageW(GetParent(w), msg, wp, lp);
+      PostMessageW(GetParent(w), msg, wp, lp);
+      return 0;
     default:
       return DefWindowProcW(w, msg, wp, lp);
   }
@@ -193,29 +243,53 @@ static LRESULT CALLBACK input_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 static void display(BYTE* view) {
   RECT r;
-  double points[3][2] = {{0, 0}, {1, 0}, {0, 1}}, mapped[3][2];
+  const double span = 1024.;
+  double points[3][2] = {{0, 0}, {span, 0}, {0, span}}, mapped[3][2];
   GetStylosViewport(host_base + OriginalViewport, view, &r);
   for (int i = 0; i < 3; ++i)
     MapStylosPoint(host_base + ArtworkToClient, view, mapped[i], points[i]);
-  const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
-  UINT mask = mods ? mods->pressed() : keys();
-  BOOL toggle = mods ? mods->resolve(view, mask) == ModLineToggle : mask == 2;
-  if (input_pane && (r.left != state->left || r.top != state->top ||
-                     r.right != state->right || r.bottom != state->bottom))
+  RECT actual;
+  GetWindowRect(input_pane, &actual);
+  MapWindowPoints(HWND_DESKTOP, canvas, (POINT*)&actual, 2);
+  BOOL shifted = !EqualRect(&r, &actual);
+  if (shifted)
     SetWindowPos(input_pane, HWND_TOP, r.left, r.top, r.right - r.left,
                  r.bottom - r.top, SWP_NOACTIVATE);
+  UINT modes = sample_modes(view, 0);
+  double origin[2] = {mapped[0][0] - r.left, mapped[0][1] - r.top};
+  BOOL changed = shifted || modes != (UINT)state->toggle ||
+                 r.left != state->left || r.right != state->right ||
+                 r.top != state->top || r.bottom != state->bottom;
+  for (int i = 0; i < 2; ++i)
+    changed |= origin[i] != state->origin[i] ||
+        (mapped[1][i] - mapped[0][i]) / span != state->axis_x[i] ||
+        (mapped[2][i] - mapped[0][i]) / span != state->axis_y[i];
+  if (!changed) return;
   InterlockedIncrement(&state->generation);
-  state->toggle = toggle;
+  state->toggle = modes;
   state->left = r.left;
   state->right = r.right;
   state->top = r.top;
   state->bottom = r.bottom;
   for (int i = 0; i < 2; ++i) {
-    state->origin[i] = mapped[0][i] - (i ? r.top : r.left);
-    state->axis_x[i] = mapped[1][i] - mapped[0][i];
-    state->axis_y[i] = mapped[2][i] - mapped[0][i];
+    state->origin[i] = origin[i];
+    state->axis_x[i] = (mapped[1][i] - mapped[0][i]) / span;
+    state->axis_y[i] = (mapped[2][i] - mapped[0][i]) / span;
   }
   InterlockedIncrement(&state->generation);
+  HWND surface = FindWindowExW(input_pane, NULL, L"StylosLineSelectionSurface", NULL);
+  if (surface) PostMessageW(surface, LINE_VIEW, 0, 0);
+}
+static LRESULT CALLBACK view_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
+                                  UINT_PTR id, DWORD_PTR data) {
+  LRESULT result = DefSubclassProc(w, msg, wp, lp);
+  if (canvas == w && state && (msg == WM_PAINT || msg == WM_SIZE ||
+      msg == WM_HSCROLL || msg == WM_VSCROLL || msg == WM_MOUSEWHEEL ||
+      msg == WM_COMMAND)) {
+    BYTE* view = view_of(w);
+    if (view) display(view);
+  }
+  return result;
 }
 static BOOL line_source(BYTE* owner, WCHAR backend[MAX_PATH],
                         WCHAR cache_dir[MAX_PATH]) {
@@ -295,6 +369,7 @@ static void start(BOOL held, const RECT* region) {
   document = doc;
   layer = owner;
   history_cursor = history(doc, &history_item);
+  SetWindowSubclass(canvas, view_proc, LINE_TOGGLE, 0);
   display(view);
   WCHAR exe[MAX_PATH], cmd[512];
   DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -345,11 +420,6 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
     start(held, &region);
     return 0;
   }
-  if (m == WM_APP + 0x562 && (HWND)lp == input_pane && state) {
-    const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
-    return mods ? mods->resolve(view_of(canvas), (UINT)wp) == ModLineToggle
-                : wp == 2;
-  }
   if (m == WM_KEYDOWN && wp == VK_ESCAPE && state) {
     stop();
     return 0;
@@ -390,6 +460,7 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
                         NULL)) {
         DestroyWindow(loading_notice);
         loading_notice = NULL;
+        hover_at_cursor(input_pane);
         InvalidateRect(canvas, NULL, FALSE);
       }
       if (native_tool() != underlying_tool ||
@@ -420,6 +491,13 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
   return DefSubclassProc(w, m, wp, lp);
 }
 static void WINAPI message(MSG* msg) {
+  if (used_alt && msg->wParam == VK_MENU &&
+      (msg->message == WM_SYSKEYUP || msg->message == WM_KEYUP)) {
+    // A bare Alt release normally opens the main menu after a pointer gesture.
+    used_alt = FALSE;
+    msg->message = WM_NULL;
+    return;
+  }
   if (state && msg->message == WM_KEYDOWN && msg->wParam == VK_ESCAPE) {
     stop();
     msg->message = WM_NULL;

@@ -11,6 +11,11 @@ int wmain(int argc, WCHAR** argv) {
   assert(effect(&draft, Pen, VectorDraw, 9, 1) == ModDragZoom);
   assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 2, 1) == ModLineToggle);
   assert(valid_rule((Rule){RETAS_LINE_TOOL_ID, 0, 3, ModLineToggle}));
+  assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 4, 1) == ModLineDraw);
+  assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 6, 1) == ModLineDrawToggle);
+  draft.rules[draft.count++] = (Rule){RETAS_LINE_TOOL_ID, 0, 1, ModLineDraw};
+  assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 3, 1) == ModLineDrawToggle);
+  --draft.count;
   draft.rules[draft.count++] = (Rule){RETAS_LINE_TOOL_ID, 0, 2, ModNone};
   assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 2, 1) == ModNone);
   --draft.count;

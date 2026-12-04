@@ -49,6 +49,8 @@ static const Choice layers[] = {
     {0x40020000, L"消失点图层"}};
 static const Choice actions[] = {{ModNative, L"Stylos 原工具操作"},
                                  {ModLineToggle, L"切换端点／整段选择"},
+                                 {ModLineDraw, L"切换为沿线绘制"},
+                                 {ModLineDrawToggle, L"沿线绘制并切换端点／整段"},
                                  {ModNone, L"无操作"},
                                  {ModBrush, L"拖拽调整笔刷大小"},
                                  {ModRotate, L"快速旋转"},
@@ -152,7 +154,7 @@ static void editors(HWND d) {
   SendDlgItemMessageW(d, 127, CB_RESETCONTENT, 0, 0);
   for (UINT i = 0; i < ARRAYSIZE(actions); i++) {
     DWORD a = actions[i].value;
-    if (a == ModLineToggle && !line_tool()) continue;
+    if (a >= ModLineToggle && a <= ModLineDrawToggle && !line_tool()) continue;
     if ((mask & NumberRow) ? (a != ModLights && a != ModNone)
                            : (a == ModLights))
       continue;

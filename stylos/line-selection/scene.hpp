@@ -28,9 +28,13 @@ inline std::vector<Path> vector_paths(const retas::Layer& layer) {
     if (!plane.common.flags[1] || !(plane.family & 0x20000000))
       continue;
     for (int id : retas::validated_vector_plane_line_references(layer, i)) {
+      Path stroke;
+      int tail = -1;
       for (auto m : lines.at(id)->members) {
         auto& model = *models.at(m.model);
-        for (int sub : model.subcurves) {
+        bool reverse = !m.selector;
+        for (size_t k = 0; k < model.subcurves.size(); ++k) {
+          int sub = model.subcurves[reverse ? model.subcurves.size() - 1 - k : k];
           auto& c = *curves.at(sub);
           auto& va = *vertices.at(c.vertex_a);
           auto& vb = *vertices.at(c.vertex_b);
@@ -44,15 +48,24 @@ inline std::vector<Path> vector_paths(const retas::Layer& layer) {
                                         norm(a - control * 2 + b) / .5))));
           if (n > 8192)
             throw std::runtime_error("Invalid quadratic");
-          Path path{a};
+          int start = c.vertex_a, end = c.vertex_b;
+          if (reverse) {
+            std::swap(start, end);
+            std::swap(a, b);
+          }
+          if (tail != start || stroke.empty()) {
+            if (!stroke.empty()) paths.push_back(std::move(stroke));
+            stroke = {a};
+          }
+          tail = end;
           for (int j = 1; j <= n; ++j) {
             double t = double(j) / n, u = 1 - t;
-            path.push_back(
+            stroke.push_back(
                 n == 1 ? b : a * (u * u) + control * (2 * t * u) + b * (t * t));
           }
-          paths.push_back(std::move(path));
         }
       }
+      if (!stroke.empty()) paths.push_back(std::move(stroke));
     }
   }
   return paths;

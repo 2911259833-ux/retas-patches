@@ -7,8 +7,8 @@ FONT 9,"Microsoft YaHei UI"
 BEGIN
  LTEXT "当前图层显示倍率（0–100%）",-1,8,9,135,13
  EDITTEXT 402,150,7,40,14,ES_NUMBER | WS_TABSTOP
- CONTROL "反转点选和绘制的默认模式",403,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,31,230,14
+ CONTROL "反转点选与绘制各自的端点／整段模式",403,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,31,230,14
  CONTROL "识别光栅图层的线条",404,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,52,230,14
- LTEXT "模式切换默认为 Shift，可在修饰键设置中更改。",405,8,75,258,14
+ LTEXT "Alt 下笔沿线绘制，Shift 切换端点／整段。可改绑。",405,8,75,258,14
 END
 406 ICON "line-tool.ico"

@@ -10,6 +10,7 @@ typedef UINT (WINAPI* RetasInspectionModifiers)(BYTE* view);
 #define RETAS_MODIFIERS "retas.modifiers.v1"
 /* Same table, with LSEL scope and ModLineToggle resolution. */
 #define RETAS_LINE_MODIFIERS "retas.modifiers.lines.v1"
+#define RETAS_LINE_GESTURE_MODIFIERS "retas.modifiers.lines.v2"
 enum {
   ModNative,
   ModNone,
@@ -24,7 +25,9 @@ enum {
   ModAuxAlt,
   ModAuxSpace,
   ModDragZoom,
-  ModLineToggle
+  ModLineToggle,
+  ModLineDraw,
+  ModLineDrawToggle
 };
 enum { BrushCenter = 1, BrushLeft = 2, BrushMagnify = 4 };
 typedef struct {

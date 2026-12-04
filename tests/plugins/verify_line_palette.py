@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "better-canvas" / "bench"))
-from desktop import callback, launch, user, windows
+from desktop import callback, capture, launch, user, windows
 
 COMMAND = 0x7468
 SURFACE = "StylosLineSelectionSurface"
@@ -29,7 +29,37 @@ def wait(get, seconds=30):
         time.sleep(.05)
     raise AssertionError(f"Timed out waiting for {get.__name__}")
 
-def verify(executable, source, region, key, probe):
+def verify_viewport(canvas, pane):
+    # Scrolling can move child windows without changing the viewport rect.
+    def origin():
+        p = W.POINT()
+        user.MapWindowPoints(pane, canvas, C.byref(p), 1)
+        return (p.x, p.y)
+    expected = origin()
+    assert user.SetWindowPos(pane, 0, expected[0] + 37, expected[1] + 19, 0, 0, 0x15)
+    wait(lambda: origin() == expected)
+
+
+def verify_hover(pane, surface, hits, minimum_span):
+    from PIL import ImageChops
+    user.SendMessageW(pane, 0x2a3, 0, 0)  # WM_MOUSELEAVE
+    time.sleep(.10)
+    idle = capture(surface).convert("L")
+    for x, y, right in hits[::max(1, len(hits) // 80)]:
+        point = (y << 16) | ((x + right) // 2)
+        user.SendMessageW(pane, 0x200, 0, point)
+        time.sleep(.08)
+        hovered = capture(surface).convert("L")
+        change = ImageChops.subtract(idle, hovered).getbbox()
+        if change and max(change[2] - change[0], change[3] - change[1]) >= minimum_span:
+            user.SendMessageW(pane, 0x2a3, 0, 0)
+            wait(lambda: capture(surface).convert("L").tobytes() == idle.tobytes())
+            print("Hover darkened and restored the segment at", change)
+            return
+    raise AssertionError(f"No hover preview spanned {minimum_span} screen pixels")
+
+
+def verify(executable, source, region, key, probe, hover_span):
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder)
         drawing = directory / source.name
@@ -76,7 +106,9 @@ def verify(executable, source, region, key, probe):
                 pane = wait(lambda: current_pane() if current_pane()!=pane else None)
             surface = wait(lambda: user.FindWindowExW(pane, None, SURFACE, None), 180)
             wait(lambda: user.IsWindowVisible(surface))
-            if probe:
+            if hover_span:
+                verify_viewport(canvas, pane)
+            if probe or hover_span:
                 # The line-qa probe publishes the number of returned LSV1 paths
                 # on the native canvas. Click visible ink inside the tested area.
                 import struct
@@ -94,6 +126,9 @@ def verify(executable, source, region, key, probe):
                 l,t,r,b = region or (0,0,client.right,client.bottom)
                 hits = [(max(l,x),y,min(r,right)) for x,y,right,_ in struct.iter_unpack("<iiii",data.raw[32:])
                         if t<=y<b and max(l,x)<min(r,right)]
+                if hover_span:
+                    verify_hover(pane, surface, hits, hover_span)
+            if probe:
                 for x,y,right in hits[::max(1,len(hits)//100)]:
                     point = (y<<16)|((x+right)//2)
                     for msg in (0x200,0x201,0x202):
@@ -125,5 +160,7 @@ if __name__=="__main__":
     parser.add_argument("--region",nargs=4,type=int,metavar=("LEFT","TOP","RIGHT","BOTTOM"))
     parser.add_argument("--key",help="Existing single-letter line selection shortcut")
     parser.add_argument("--probe",action="store_true",help="Also validate path delivery with the line-qa test module installed")
+    parser.add_argument("--hover-span", type=int, default=0,
+                        help="Check viewport anchoring and measure hover on a fixture with a known long stroke")
     args=parser.parse_args()
-    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe)
+    verify(args.exe.resolve(),args.drawing.resolve(),args.region,args.key,args.probe,args.hover_span)

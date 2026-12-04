@@ -74,10 +74,13 @@ class Graph {
   using Index = std::map<Cell, std::vector<int>>;
   struct Piece {
     Point a, b;
+    const Path* source;
+    size_t first, last;
     std::vector<double> cuts{0, 1};
   };
   struct Edge {
     int a, b;
+    Path detail;
   };
   struct Sample {
     int line;
@@ -102,6 +105,41 @@ class Graph {
         prev = c;
       }
     }
+  }
+  // Use a subpixel guide for topology. A hand-drawn native stroke may have
+  // thousands of short, jittery spans. Keep their original coordinates on
+  // the final edges for hit-testing and vector output.
+  static std::vector<size_t> guide(const Path& p, bool denoise) {
+    std::vector<size_t> indices;
+    if (!denoise || p.size() < 3) {
+      for (size_t i = 0; i < p.size(); ++i) indices.push_back(i);
+      return indices;
+    }
+    struct Interval { size_t lo, hi; unsigned depth; };
+    std::vector<Interval> stack{{0, p.size() - 1, 0}};
+    while (!stack.empty()) {
+      auto [lo, hi, depth] = stack.back();
+      stack.pop_back();
+      Point v = p[hi] - p[lo];
+      double vv = dot(v, v), worst = .8 * .8;
+      size_t split = lo;
+      for (size_t i = lo + 1; i < hi; ++i) {
+        Point w = p[i] - p[lo];
+        double t = vv ? std::clamp(dot(w, v) / vv, 0., 1.) : 0.;
+        Point error = w - v * t;
+        double d = dot(error, error);
+        if (d > worst) { worst = d; split = i; }
+      }
+      if (split == lo) {
+        indices.push_back(lo);
+      } else {
+        if (depth >= 20) split = lo + (hi - lo) / 2;
+        stack.push_back({split, hi, depth + 1});
+        stack.push_back({lo, split, depth + 1});
+      }
+    }
+    indices.push_back(p.size() - 1);
+    return indices;
   }
   static void cut(Piece& a, Piece& b) {
     Point u = a.b - a.a, v = b.b - b.a, d = b.a - a.a;
@@ -128,21 +166,24 @@ class Graph {
 
  public:
   std::vector<Line> lines;
-  explicit Graph(const std::vector<Path>& paths) {
+  explicit Graph(const std::vector<Path>& paths, bool denoise = false) {
     std::vector<Piece> pieces;
     Index grid;
     size_t effort = 0;
-    for (const auto& p : paths)
-      for (size_t i = 1; i < p.size(); ++i) {
-        Point a = p[i - 1], b = p[i];
-        for (double n : {a.x, a.y, b.x, b.y})
-          if (!std::isfinite(n) || std::abs(n) > 1000000)
-            throw std::runtime_error("Invalid drawing coordinate");
+    for (const auto& p : paths) {
+      for (Point v : p)
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) ||
+            std::abs(v.x) > 1000000 || std::abs(v.y) > 1000000)
+          throw std::runtime_error("Invalid drawing coordinate");
+      auto indices = guide(p, denoise);
+      for (size_t i = 1; i < indices.size(); ++i) {
+        size_t first = indices[i - 1], last = indices[i];
+        Point a = p[first], b = p[last];
         if (norm(b - a) < 1e-5)
           continue;
         if (pieces.size() >= 500000)
           throw std::runtime_error("Too many line segments");
-        Piece piece{a, b};
+        Piece piece{a, b, &p, first, last};
         std::set<int> candidates;
         visit(a, b, [&](Cell c) {
           for (int y = -1; y <= 1; ++y)
@@ -161,6 +202,7 @@ class Graph {
         visit(a, b, [&](Cell c) { grid[c].push_back(int(pieces.size())); });
         pieces.push_back(std::move(piece));
       }
+    }
     Index buckets;
     auto node = [&](Point p) {
       Cell c = cell(p, 1);
@@ -189,10 +231,16 @@ class Graph {
     for (auto& p : pieces) {
       std::sort(p.cuts.begin(), p.cuts.end());
       int a = node(p.a);
+      Point v = p.b - p.a;
+      size_t j = p.first + 1;
       for (double t : p.cuts) {
-        int b = node(p.a + (p.b - p.a) * t);
-        if (a != b && unique.insert(std::minmax(a, b)).second)
-          edges.push_back({a, b});
+        int b = node(p.a + v * t);
+        if (a == b) continue;
+        Path detail;
+        while (j < p.last && (t == 1 || dot((*p.source)[j] - p.a, v) <= t * dot(v, v)))
+          detail.push_back((*p.source)[j++]);
+        if (unique.insert(std::minmax(a, b)).second)
+          edges.push_back({a, b, std::move(detail)});
         a = b;
       }
     }
@@ -220,10 +268,20 @@ class Graph {
       line.length.push_back(0);
       while (!used[edge]) {
         used[edge] = true;
+        const Edge& e = edges[edge];
+        auto append = [&](Point p) {
+          double d = norm(p - line.points.back());
+          if (d > 1e-8) {
+            line.length.push_back(line.length.back() + d);
+            line.points.push_back(p);
+          }
+        };
+        if (n == e.a)
+          for (Point p : e.detail) append(p);
+        else
+          for (auto it = e.detail.rbegin(); it != e.detail.rend(); ++it) append(*it);
         n = other(edge, n);
-        line.length.push_back(line.length.back() +
-                              norm(nodes[n] - line.points.back()));
-        line.points.push_back(nodes[n]);
+        append(nodes[n]);
         if (stop(n))
           break;
         edge = adj[n][0] == edge ? adj[n][1] : adj[n][0];

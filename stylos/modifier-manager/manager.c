@@ -181,7 +181,7 @@ static const RetasModifiers service = {resolve, flags, selected, available,
 static BYTE* __fastcall canvas_tool(BYTE* m) {
   BYTE* view = active_view();
   DWORD a = resolve(view, physical());
-  if (a > ModLineToggle && a != RETAS_LINE_TOOL_ID && a != Hand && view && layer_of(view)) {
+  if (a > ModLineDrawToggle && a != RETAS_LINE_TOOL_ID && a != Hand && view && layer_of(view)) {
     BYTE* tool = ((Lookup)(image + 0x131e40))(m, a);
     if (tool && ((Eligible)ptr(ptr(tool, 0), 0x18))(tool, view))
       return tool;
@@ -604,6 +604,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
   if (!keys || !keys->control(&shortcut, open_command) ||
       !h->provide(RETAS_MODIFIERS, (void*)&service) ||
       !h->provide(RETAS_LINE_MODIFIERS, (void*)&service) ||
+      !h->provide(RETAS_LINE_GESTURE_MODIFIERS, (void*)&service) ||
       !h->provide(RETAS_SPACE_MODIFIER, (void*)space_enabled) ||
       !h->provide(RETAS_BRUSH_OPTIONS_SAVE, (void*)save_brush_options) ||
       !install())

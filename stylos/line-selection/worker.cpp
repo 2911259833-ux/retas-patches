@@ -37,7 +37,8 @@ struct Ink {
 };
 int dim_opacity;
 Hit hover;
-bool pen = false;
+bool pen = false, drawing = false, inside = false;
+LPARAM cursor_position;
 double scale() {
   return std::max(.01, std::hypot(display.axis_x[0], display.axis_x[1]));
 }
@@ -138,6 +139,14 @@ void publish() {
       !reply)
     throw std::runtime_error("Selection could not be delivered to the drawing");
 }
+void update_hover(UINT modes) {
+  Hit next;
+  if (inside && !drawing && !(modes & LINE_DRAW))
+    next = graph->hit(to_doc(cursor_position), 6 / scale(), hover.line);
+  bool changed = next.line != hover.line;
+  hover = next;
+  if (changed) repaint();
+}
 void sync() {
   LineDisplay next;
   for (;;) {
@@ -153,7 +162,9 @@ void sync() {
   bool moved =
       memcmp(&next.left, &display.left,
              offsetof(LineDisplay, method) - offsetof(LineDisplay, left)) != 0;
+  bool mode_changed = next.toggle != display.toggle;
   display = next;
+  if (window && (moved || mode_changed)) update_hover(display.toggle);
   if (window && moved) {
     SetWindowPos(window, HWND_TOP, 0, 0,
                  std::max(1L, display.right - display.left),
@@ -162,21 +173,9 @@ void sync() {
     InvalidateRect(window, NULL, FALSE);
   }
 }
-bool toggle() {
-  UINT mask = (GetAsyncKeyState(VK_CONTROL) < 0) |
-              ((GetAsyncKeyState(VK_SHIFT) < 0) << 1) |
-              ((GetAsyncKeyState(VK_MENU) < 0) << 2) |
-              ((GetAsyncKeyState(VK_SPACE) < 0) << 3);
-  DWORD_PTR result = 0;
-  return SendMessageTimeoutW(frame, WM_APP + 0x562, mask, (LPARAM)parent_window,
-                             SMTO_ABORTIFHUNG, 100, &result)
-             ? result != 0
-             : display.toggle != 0;
-}
-void paint(HWND w) {
-  PAINTSTRUCT ps;
-  HDC dc = BeginPaint(w, &ps);
+void paint(HDC dc) {
   Gdiplus::Graphics g(dc);
+  g.SetPageUnit(Gdiplus::UnitPixel);
   g.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
   g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
   Gdiplus::Matrix m(float(display.axis_x[0]), float(display.axis_x[1]),
@@ -194,7 +193,6 @@ void paint(HWND w) {
     Gdiplus::Pen border(Gdiplus::Color(255, 22, 150, 210), float(2 / scale()));
     g.DrawEllipse(&border, float(p.x) - r, float(p.y) - r, r * 2, r * 2);
   }
-  EndPaint(w, &ps);
 }
 void dismiss() {
   PostMessageW(frame, WM_COMMAND, LINE_QUIT, 0);
@@ -202,11 +200,19 @@ void dismiss() {
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   try {
     switch (m) {
+      case LINE_VIEW:
       case WM_TIMER:
         sync();
         return 0;
-      case WM_PAINT:
-        paint(w);
+      case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        paint(dc);
+        EndPaint(w, &ps);
+        return 0;
+      }
+      case WM_PRINTCLIENT:
+        paint((HDC)wp);
         return 0;
       case WM_ERASEBKGND:
         return 1;
@@ -216,30 +222,36 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       case WM_LBUTTONDOWN:
         sync();
         pen = true;
-        selection->begin(to_doc(lp), 6 / scale(), toggle());
+        drawing = (wp & LINE_DRAW) != 0;
+        cursor_position = lp;
+        inside = true;
+        update_hover(wp);
+        selection->begin(to_doc(lp), 6 / scale(), wp & LINE_ENDPOINT_TOGGLE, drawing);
         return 0;
       case WM_MOUSEMOVE: {
-        Point p = to_doc(lp);
-        auto h = graph->hit(p, 6 / scale(), hover.line);
-        bool changed = h.line != hover.line;
-        hover = h;
-        if (pen)
-          selection->motion(p, 6 / scale(), toggle(), 3 / scale());
-        if (changed || pen)
+        sync();
+        cursor_position = lp;
+        inside = true;
+        update_hover(wp);
+        if (pen && drawing) {
+          selection->motion(to_doc(lp), 6 / scale(), wp & LINE_ENDPOINT_TOGGLE, 3 / scale());
           repaint();
-        TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, w, 0};
-        TrackMouseEvent(&t);
+        }
         return 0;
       }
       case WM_MOUSELEAVE:
+        inside = false;
         hover = {};
         repaint();
         return 0;
       case WM_LBUTTONUP:
         if (pen) {
-          pen = false;
+          sync();
+          pen = drawing = false;
+          cursor_position = lp;
+          update_hover(wp);
           bool commit =
-              selection->finish(to_doc(lp), 6 / scale(), toggle(), 3 / scale());
+              selection->finish(to_doc(lp), 6 / scale(), wp & LINE_ENDPOINT_TOGGLE, 3 / scale());
           if (commit)
             publish();
           shape_window();
@@ -248,7 +260,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
       case WM_CAPTURECHANGED:
         if (pen) {
-          pen = false;
+          pen = drawing = false;
           selection->cancel();
           repaint();
         }
@@ -256,7 +268,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       case WM_RBUTTONDOWN:
       case WM_CANCELMODE:
         selection->cancel();
-        pen = false;
+        pen = drawing = false;
         shape_window();
         repaint();
         return 0;
@@ -322,7 +334,7 @@ void open_scene() {
       }
   } else
     paths = vector_paths(layer);
-  graph = std::make_unique<Graph>(paths);
+  graph = std::make_unique<Graph>(paths, !display.method[0]);
   selection = std::make_unique<Selection>(*graph);
   selection->inverted = display.invert != 0;
   groups.resize(graph->lines.size());
@@ -389,6 +401,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     return 2;
   sync();
   parent_window = (HWND)(uintptr_t)(DWORD)display.window;
+  // The bridge reports native client pixels. Match its DPI context before
+  // creating the cross-process child or acquiring any display DC.
+  if (parent_window) {
+    auto user = GetModuleHandleW(L"user32.dll");
+    auto get = reinterpret_cast<DPI_AWARENESS_CONTEXT(WINAPI*)(HWND)>(
+        GetProcAddress(user, "GetWindowDpiAwarenessContext"));
+    auto set = reinterpret_cast<DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT)>(
+        GetProcAddress(user, "SetThreadDpiAwarenessContext"));
+    if (get && set) set(get(parent_window));
+  }
   frame = GetAncestor(parent_window, GA_ROOT);
   if (!IsWindow(parent_window) || !frame)
     return 2;
