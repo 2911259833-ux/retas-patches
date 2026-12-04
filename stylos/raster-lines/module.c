@@ -13,7 +13,7 @@ static WCHAR saved[64] = L"polyvector-flow";
 static HMODULE module;
 static WCHAR cache_dir[MAX_PATH];
 static const WCHAR key[] = L"Software\\RETAS\\Stylos\\RasterLines";
-static BOOL WINAPI add(const WCHAR* id, const WCHAR* name, const WCHAR* exe) {
+static BOOL register_method(const WCHAR* id, const WCHAR* name, const WCHAR* exe, BOOL builtin) {
   if (!id || !name || !exe || !*id || !*exe || wcslen(id) >= 64 ||
       wcslen(name) >= 120 || wcslen(exe) >= MAX_PATH || count == 32)
     return FALSE;
@@ -25,15 +25,19 @@ static BOOL WINAPI add(const WCHAR* id, const WCHAR* name, const WCHAR* exe) {
   wcscpy(m->label, name);
   if (wcschr(exe, L'\\') || wcschr(exe, L'/'))
     return FALSE;
-  DWORD n = GetModuleFileNameW(NULL, m->exe, MAX_PATH);
+  DWORD n = GetModuleFileNameW(builtin ? module : NULL, m->exe, MAX_PATH);
   if (!n || n >= MAX_PATH)
     return FALSE;
   WCHAR* leaf = wcsrchr(m->exe, L'\\');
-  if (!leaf || leaf - m->exe + 1 + wcslen(exe) >= MAX_PATH)
+  if (!leaf || leaf - m->exe + 1 + (builtin ? 7 : 0) + wcslen(exe) >= MAX_PATH)
     return FALSE;
-  wcscpy(leaf + 1, exe);
+  wcscpy(leaf + 1, builtin ? L"native\\" : L"");
+  wcscat(m->exe, exe);
   ++count;
   return TRUE;
+}
+static BOOL WINAPI add(const WCHAR* id, const WCHAR* name, const WCHAR* exe) {
+  return register_method(id, name, exe, FALSE);
 }
 static int index_of_saved(void) {
   for (int i = 0; i < count; ++i)
@@ -69,6 +73,7 @@ static void WINAPI accept_settings(HWND p) {
   int i = (int)SendDlgItemMessageW(p, 403, CB_GETCURSEL, 0, 0);
   if (i < 0 || i >= count)
     return;
+  if (wcscmp(saved, methods[i].id)) rescan_methods = TRUE;
   wcscpy(saved, methods[i].id);
   RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Method", REG_SZ, saved,
                   (wcslen(saved) + 1) * sizeof(WCHAR));
@@ -82,8 +87,10 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* p) {
   DWORD bytes = sizeof(saved);
   RegGetValueW(HKEY_CURRENT_USER, key, L"Method", RRF_RT_REG_SZ, NULL, saved,
                &bytes);
-  if (!add(L"polyvector-flow", L"Keypoint-Driven PolyVector Flow",
-           L"StylosPolyvectorFlow64.exe"))
+  if (!register_method(L"polyvector-flow", L"Keypoint-Driven PolyVector Flow",
+                       L"StylosPolyvectorFlow64.exe", TRUE) ||
+      !register_method(L"fast-centerline", L"快速中心线（分块细化）",
+                       L"StylosFastLines64.exe", TRUE))
     return FALSE;
   DWORD n = GetTempPathW(MAX_PATH, cache_dir);
   if (!n || n + 70 >= MAX_PATH)
@@ -94,13 +101,6 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* p) {
            GetCurrentProcessId(), GetTickCount());
   if (!CreateDirectoryW(cache_dir, NULL))
     return FALSE;
-  WCHAR* tail = methods[0].exe;
-  if (!GetModuleFileNameW(module, tail, MAX_PATH))
-    return FALSE;
-  WCHAR* leaf = wcsrchr(tail, L'\\');
-  if (!leaf || leaf - tail + 39 >= MAX_PATH)
-    return FALSE;
-  wcscpy(leaf + 1, L"native\\StylosPolyvectorFlow64.exe");
   if (!init_preload(host))
     return FALSE;
   p->create_page = page;

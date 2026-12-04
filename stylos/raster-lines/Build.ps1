@@ -38,11 +38,13 @@ if($LASTEXITCODE){throw 'Configuring the flow worker failed'}
 & $CMake --build $build --parallel 3
 if($LASTEXITCODE){throw 'Compiling the flow worker failed'}
 $exe=Join-Path $build StylosPolyvectorFlow64.exe
-Copy-Item $exe $dest
+$fast=Join-Path $build StylosFastLines64.exe
+Copy-Item $exe,$fast $dest
 Copy-Item (Join-Path $PSScriptRoot 'native/keypoints.*') $dest
 $directories=@($prefixes|ForEach-Object {Join-Path $_ bin})+@($toolbin)
 $seen=@{}; $pending = New-Object 'System.Collections.Generic.Queue[string]'
 $pending.Enqueue($exe)
+$pending.Enqueue($fast)
 while($pending.Count){
     $binary=$pending.Dequeue()
     $imports = & (Join-Path $toolbin objdump.exe) -p $binary | Select-String 'DLL Name:\s+(.+)$'

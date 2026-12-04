@@ -186,6 +186,7 @@
 !/tests/
 !/tests/plugins/
 !/tests/plugins/*.py
+!/tests/plugins/benchmark_thinning.cpp
 !/tests/plugins/verify_modifiers.c
 !/tests/plugins/verify_brush_geometry.c
 !/tests/plugins/verify_filter.cs

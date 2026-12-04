@@ -147,32 +147,35 @@ static BOOL launch_preload(Pending* p, DWORD threads) {
   CloseHandle(pi.hThread);
   return ok;
 }
+static BOOL rescan_methods;
 static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
   // The loader may already have announced this canvas while recognition was off.
   static DWORD last_check;
   static BOOL enabled = TRUE;
-  if (time - last_check >= 500) {
+  if (rescan_methods || time - last_check >= 500) {
     last_check = time;
     BOOL now = raster_enabled();
     RetasCanvasInfo info;
-    if (now && !enabled && canvases && canvases->active(&info)) {
+    if (now && (!enabled || rescan_methods) && canvases && canvases->active(&info)) {
       admitted(info.active, NULL);
       RetasCanvasRow row;
       for (unsigned i = 0; canvases->row(info.id, i, &row); ++i)
         if (_wcsicmp(row.path, info.active) && canvases->loaded(info.id, row.cookie))
           admitted(row.path, NULL);
     }
+    rescan_methods = FALSE;
     enabled = now;
   }
   BOOL busy = loading();
   for (Pending** link = &queue; *link;) {
     Pending* p = *link;
-    if (!p->ticket) {
+    BOOL outdated = wcscmp(p->method, methods[index_of_saved()].exe) != 0;
+    if (!p->ticket && !outdated) {
       p->ticket = enqueue_recognition();
       if (!p->ticket)
         break;
     }
-    TaskState s = scheduler->acquire(p->ticket, NULL);
+    TaskState s = outdated ? TaskCancelled : scheduler->acquire(p->ticket, NULL);
     if (s != TaskStopping && s != TaskCancelled && enabled) {
       // A newly admitted load can require the whole memory pool. Release
       // a running inference grant so the interactive load can start.
