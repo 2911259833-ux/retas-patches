@@ -1,5 +1,6 @@
 #pragma once
 #include "../../retas-devkit/modifiers.h"
+#include "../../retas-devkit/line_selection.h"
 #include <string.h>
 #define TAG(a, b, c, d) \
   (((DWORD)(a) << 24) | ((DWORD)(b) << 16) | ((DWORD)(c) << 8) | (d))
@@ -91,6 +92,10 @@ static DWORD effect(const Profile* p, DWORD tool, DWORD layer, UINT mask,
       return effect(p, 0, 0, mask, handMask);
     return a;
   }
+  if (tool == RETAS_LINE_TOOL_ID && mask == 2) {
+    int rule = find_rule(p, tool, 0, mask);
+    return layer && rule >= 0 ? effect(p, tool, 0, mask, handMask) : ModLineToggle;
+  }
   if (tool && layer) {
     if (find_rule(p, 0, layer, mask) >= 0)
       return effect(p, 0, layer, mask, handMask);
@@ -113,7 +118,7 @@ static BOOL valid_rule(Rule r) {
     return r.tool || r.layer;
   if (r.mask & NumberRow)
     return r.action == ModLights || r.action == ModNone;
-  if (r.action <= ModDragZoom)
+  if (r.action <= ModLineToggle)
     return r.action != ModLights;
   for (int i = 0; i < 4; i++) {
     unsigned c = (r.action >> (8 * i)) & 255;

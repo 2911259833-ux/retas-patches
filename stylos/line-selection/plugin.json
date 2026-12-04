@@ -1,0 +1,24 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "line-selection",
+  "name": "线条选中",
+  "version": "0.1.0",
+  "module": "module.dll",
+  "settings": "线条选中",
+  "tags": [
+    "作画",
+    "中割"
+  ],
+  "files": [
+    "StylosLineSelection64.exe"
+  ],
+  "optionalRequires": [
+    {
+      "id": "raster-lines"
+    },
+    {
+      "id": "modifier-manager"
+    }
+  ]
+}

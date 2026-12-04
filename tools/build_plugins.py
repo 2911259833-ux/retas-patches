@@ -61,12 +61,20 @@ def build(manifest,args):
                                 (args.build_dir or d)/worker["directory"],"--out",d/worker["output"],
                                 "--cmake",args.cmake],check=True)
             extra=["-Tcc",args.tcc] if recipe.get("usesTcc") else []
+            if recipe.get("runtimeCMake"):
+                extra += ["-BuildDirectory", str(args.build_dir or d), "-CMake", args.cmake]
             env=dict(os.environ,PATH=str(Path(args.zig).resolve().parent)+os.pathsep+os.environ["PATH"])
             subprocess.run([shutil.which("pwsh") or "powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",folder/recipe["runtimeBuild"],
                             "-OutputDirectory",d,*extra],env=env,check=True)
             for name in p.get("files", []):
                 path=d/name if (d/name).exists() else folder/name
                 members["files/"+name]=path.read_bytes()
+            if recipe.get("assetDirectory"):
+                tree = d / recipe["assetDirectory"]
+                if not tree.is_dir():
+                    raise ValueError(f"Missing worker assets at {tree}")
+                p["assets"] = sorted(path.relative_to(d).as_posix() for path in tree.rglob("*") if path.is_file())
+                members["plugin.json"] = package_labels(p, folder, args.tag, args.author)
             for name in p.get("assets", []):
                 members["payload/"+name]=(d/name).read_bytes()
             for name in recipe.get("runtimeNotices", []):

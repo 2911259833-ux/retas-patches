@@ -1,0 +1,8 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "StylosInvolution64.zip",
+  "sources": [
+    "stylos/raster-involution/module.c"
+  ],
+  "runtimeBuild": "Build.ps1"
+}

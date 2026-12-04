@@ -120,6 +120,15 @@ static BYTE* layer_of(BYTE* view) {
 static BYTE* WINAPI selected(BYTE* view) {
   return view ? current_tool() : NULL;
 }
+static const RetasLineTool* line_tool(void) {
+  static const RetasLineTool* service;
+  if (!service && runtime) service = runtime->service(RETAS_LINE_TOOL);
+  return service;
+}
+static DWORD tool_id(BYTE* view) {
+  const RetasLineTool* lines = line_tool();
+  return lines && lines->active(view) ? RETAS_LINE_TOOL_ID : num(current_tool(), 0x10);
+}
 static DWORD WINAPI resolve(BYTE* view, UINT mask) {
   // The digit chord still resolves with its original modifiers. Every tool
   // consumer sees only the modifiers left available for the drawing gesture.
@@ -127,7 +136,7 @@ static DWORD WINAPI resolve(BYTE* view, UINT mask) {
     mask &= ~claimed(view);
   if (!view || !mask || mask > 31 || editing)
     return ModNative;
-  DWORD a = active_effect(&live, num(current_tool(), 0x10),
+  DWORD a = active_effect(&live, tool_id(view),
                           num(layer_of(view), 0x24), mask);
   return (a == ModBrush && !hasBrush) || (a == ModRotate && !hasRotate) ||
                  (a == ModDragZoom && !hasDragZoom)
@@ -172,7 +181,7 @@ static const RetasModifiers service = {resolve, flags, selected, available,
 static BYTE* __fastcall canvas_tool(BYTE* m) {
   BYTE* view = active_view();
   DWORD a = resolve(view, physical());
-  if (a > ModDragZoom && a != Hand && view && layer_of(view)) {
+  if (a > ModLineToggle && a != RETAS_LINE_TOOL_ID && a != Hand && view && layer_of(view)) {
     BYTE* tool = ((Lookup)(image + 0x131e40))(m, a);
     if (tool && ((Eligible)ptr(ptr(tool, 0), 0x18))(tool, view))
       return tool;
@@ -594,6 +603,7 @@ BOOL WINAPI RetasPluginInit(const RetasHost* h, RetasPlugin* p) {
                                 valid_key,       save_key,      0x759};
   if (!keys || !keys->control(&shortcut, open_command) ||
       !h->provide(RETAS_MODIFIERS, (void*)&service) ||
+      !h->provide(RETAS_LINE_MODIFIERS, (void*)&service) ||
       !h->provide(RETAS_SPACE_MODIFIER, (void*)space_enabled) ||
       !h->provide(RETAS_BRUSH_OPTIONS_SAVE, (void*)save_brush_options) ||
       !install())

@@ -360,3 +360,22 @@
 !/stylos/motion-export/Build.ps1
 !/stylos/motion-export/README.md
 !/stylos/motion-check/worker/preview_session.hpp
+
+# Inbetween line tools
+!/retas-devkit/line_selection.h
+!/stylos/line-selection/
+!/stylos/line-selection/*
+!/stylos/raster-lines/
+!/stylos/raster-lines/*
+!/stylos/raster-deep-sketch/
+!/stylos/raster-deep-sketch/*
+!/stylos/raster-involution/
+!/stylos/raster-involution/*
+!/stylos/async-save/cel_snapshot.inc
+!/tests/plugins/verify_line_selection.cpp
+**/__pycache__/
+
+!/stylos/raster-lines/native/
+!/stylos/raster-lines/native/*
+!/stylos/raster-neural/
+!/stylos/raster-neural/*

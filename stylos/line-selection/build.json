@@ -1,0 +1,21 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Line-Selection.zip",
+  "sources": [
+    "stylos/line-selection/module.c",
+    "better-canvas/zoom/mousewheel-zoom/ZoomCalls.S"
+  ],
+  "sehSources": [
+    "stylos/async-save/archive_guard.c"
+  ],
+  "resource": "stylos/line-selection/preferences.rc",
+  "libraries": [
+    "advapi32"
+  ],
+  "runtimeBuild": "Build.ps1",
+  "workerBuild": {
+    "script": "build_worker.py",
+    "directory": "line-worker",
+    "output": "StylosLineSelection64.exe"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "StylosDeepSketch64.zip",
+  "sources": [
+    "stylos/raster-deep-sketch/module.c"
+  ],
+  "runtimeBuild": "Build.ps1"
+}

@@ -9,6 +9,11 @@ int wmain(int argc, WCHAR** argv) {
   assert(valid_profile(&draft, PROFILE_SIZE(&draft)));
   assert(uses_space(&draft));
   assert(effect(&draft, Pen, VectorDraw, 9, 1) == ModDragZoom);
+  assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 2, 1) == ModLineToggle);
+  assert(valid_rule((Rule){RETAS_LINE_TOOL_ID, 0, 3, ModLineToggle}));
+  draft.rules[draft.count++] = (Rule){RETAS_LINE_TOOL_ID, 0, 2, ModNone};
+  assert(effect(&draft, RETAS_LINE_TOOL_ID, VectorDraw, 2, 1) == ModNone);
+  --draft.count;
   assert(valid_rule((Rule){0, 0, 3, ModDragZoom}));
   assert(!valid_rule((Rule){0, 0, NumberRow + 3, ModDragZoom}));
   live = draft;

@@ -48,6 +48,7 @@ static const Choice layers[] = {
     {0x40000800, L"文本图层"},     {0x40001000, L"摄影框图层"},
     {0x40020000, L"消失点图层"}};
 static const Choice actions[] = {{ModNative, L"Stylos 原工具操作"},
+                                 {ModLineToggle, L"切换端点／整段选择"},
                                  {ModNone, L"无操作"},
                                  {ModBrush, L"拖拽调整笔刷大小"},
                                  {ModRotate, L"快速旋转"},
@@ -92,6 +93,7 @@ static DWORD layer_scope(HWND d) {
   return (scope & 2) ? pick(d, 117) : 0;
 }
 static const WCHAR* action_name(DWORD a) {
+  if (a == RETAS_LINE_TOOL_ID) return L"临时切换 · 线条选中";
   if (a == ModBrush && !hasBrush)
     return L"拖拽调整笔刷大小（插件未启用）";
   if (a == ModDragZoom && !hasDragZoom)
@@ -150,6 +152,7 @@ static void editors(HWND d) {
   SendDlgItemMessageW(d, 127, CB_RESETCONTENT, 0, 0);
   for (UINT i = 0; i < ARRAYSIZE(actions); i++) {
     DWORD a = actions[i].value;
+    if (a == ModLineToggle && !line_tool()) continue;
     if ((mask & NumberRow) ? (a != ModLights && a != ModNone)
                            : (a == ModLights))
       continue;
@@ -262,6 +265,7 @@ static INT_PTR CALLBACK editor_proc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
     }
     for (UINT i = 0; i < ARRAYSIZE(tools); i++)
       add(d, 116, tools[i].value, tools[i].text);
+    if (line_tool()) add(d, 116, RETAS_LINE_TOOL_ID, L"线条选中");
     for (UINT i = 0; i < ARRAYSIZE(layers); i++)
       add(d, 117, layers[i].value, layers[i].text);
     BYTE* m = manager();
@@ -347,7 +351,7 @@ static INT_PTR CALLBACK editor_proc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 }
 static void open_editor(HWND owner) {
   BYTE* v = frame_view();
-  currentTool = num(selected(v), 0x10);
+  currentTool = v ? tool_id(v) : 0;
   currentLayer = num(layer_of(v), 0x24);
   draft = live;
   editing = TRUE;

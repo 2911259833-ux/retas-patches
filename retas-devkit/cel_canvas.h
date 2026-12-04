@@ -7,6 +7,13 @@
 // Paths are copied on admission. A cookie identifies one admission of one path,
 // so a cancelled load cannot resurrect a removed row or attach to a reused
 // HWND.
+/* UI-thread completion notification after admission. The read-only file handle
+   pins the loaded version until return. Duplicate it for asynchronous work.
+   A NULL handle identifies a foreground cel already loaded by the host. */
+#define RETAS_CEL_LOADING "retas.cel-loading.v1"
+#define RETAS_CEL_LOADED "retas.cel-loaded.v1"
+typedef void(WINAPI* RetasCelLoaded)(const WCHAR* path, HANDLE file);
+typedef BOOL(WINAPI* RetasSubscribeCelLoaded)(RetasCelLoaded callback);
 #define RETAS_CEL_CANVAS "retas.cel-canvas.v1"
 #define RETAS_CEL_SELECT_ORDINAL "retas.cel-select-ordinal.v1"
 typedef BOOL(WINAPI* RetasSelectOrdinal)(DWORD canvas, unsigned index);

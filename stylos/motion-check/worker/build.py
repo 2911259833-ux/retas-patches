@@ -58,7 +58,7 @@ def compile_project(cmake, source, build, prefix, options):
                     '--parallel', os.environ.get('CMAKE_BUILD_PARALLEL_LEVEL', '4')], check=True)
 
 
-def main():
+def main(project=HERE, executable="StylosRender64.exe"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
@@ -70,10 +70,10 @@ def main():
     for name, url, digest, flags in SOURCES:
         source = unpack(work, name, url, digest)
         compile_project(args.cmake, source, work / name, prefix, flags)
-    compile_project(args.cmake, HERE, work / 'renderer', prefix, ['-DZLIB_USE_STATIC_LIBS=ON'])
+    compile_project(args.cmake, project, work / 'renderer', prefix, ['-DZLIB_USE_STATIC_LIBS=ON'])
     import shutil
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(prefix / 'StylosRender64.exe', args.out)
+    shutil.copyfile(prefix / executable, args.out)
 
 
 if __name__ == '__main__':
