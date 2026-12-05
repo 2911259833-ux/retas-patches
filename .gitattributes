@@ -1,2 +1,4 @@
 *.png filter=lfs diff=lfs merge=lfs -text
 *.sh text eol=lf
+stylos/raster-lines/native/*.bin filter=lfs diff=lfs merge=lfs -text
+stylos/raster-lines/native/*.param filter=lfs diff=lfs merge=lfs -text

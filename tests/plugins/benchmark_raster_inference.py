@@ -32,11 +32,12 @@ parser.add_argument(
 parser.add_argument(
     "--int8-model", type=Path, help="Calibrated ncnn .param with matching .bin"
 )
+parser.add_argument("--model-dir", type=Path, required=True, help="Directory containing the reference keypoints.param and keypoints.bin")
 parser.add_argument("--worker", type=int, help=argparse.SUPPRESS)
 args = parser.parse_args()
 d = args.output.resolve()
 d.mkdir(parents=True, exist_ok=True)
-src = Path(__file__).resolve().parents[2] / "stylos/raster-lines/native"
+src = args.model_dir.resolve()
 nc = args.ncnn_bin.resolve() / "ncnn.dll"
 cases = [
     ("cpu1", "cpu", 1, "fp32", 1),

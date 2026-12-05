@@ -44,6 +44,7 @@ class VulkanImageNetwork:
         bind("net_get_option", ptr, ptr)
         for name in ("use_vulkan_compute", "use_fp16_storage", "use_fp16_packed", "use_fp16_arithmetic", "num_threads"):
             bind("option_set_" + name, None, ptr, i)
+        bind("option_get_use_vulkan_compute", i, ptr)
         bind("net_load_param_memory", i, ptr, s)
         bind("net_load_model_memory", C.c_size_t, ptr, ptr)
         bind("mat_create_3d", ptr, i, i, i, ptr)
@@ -65,6 +66,9 @@ class VulkanImageNetwork:
         if self.net_load_param_memory(self.net, (folder / "image.param").read_bytes()) or not self.net_load_model_memory(self.net, self.weights):
             self.close()
             raise RuntimeError("Cannot load the converted image network")
+        if not self.option_get_use_vulkan_compute(opt):
+            self.close()
+            raise RuntimeError("Vulkan inference is unavailable")
         self.outputs = json.loads((folder / "model.json").read_text())["outputs"]
 
     def close(self):
@@ -175,11 +179,11 @@ def prepare_vulkan(method):
             os.replace(work / name, target / name)
 
 def selected_network(method):
-    if os.environ.get("STYLOS_NEURAL_DEVICE", "auto").lower() == "cpu":
+    if os.environ.get("STYLOS_RASTER_DEVICE", "cpu").lower() != "vulkan":
         return None
     folder = model_directory(method)
     if not (folder / "model.json").is_file():
-        return None
+        raise RuntimeError("Prepare the Vulkan model or select CPU in Stylos preferences")
     if json.loads((folder / "model.json").read_text())["sha256"] != signature(weights_path(method)):
-        return None
+        raise RuntimeError("The Vulkan model does not match the configured weights")
     return VulkanImageNetwork(folder)

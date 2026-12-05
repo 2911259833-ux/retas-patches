@@ -8,7 +8,7 @@
 typedef struct Pending {
   struct Pending* next;
   HANDLE mapping, process, job;
-  DWORD size, ticket;
+  DWORD size, ticket, device;
   WCHAR map_name[96], method[MAX_PATH], path[MAX_PATH];
   BY_HANDLE_FILE_INFORMATION identity;
 } Pending;
@@ -16,11 +16,12 @@ static Pending* queue;
 static struct {
   WCHAR path[MAX_PATH];
   int method;
+  DWORD device;
 } prepared_cels[128];
 static unsigned prepared_next;
 static BOOL WINAPI previously_prepared(const WCHAR* path) {
   for (unsigned i = 0; i < ARRAYSIZE(prepared_cels); ++i)
-    if (prepared_cels[i].method == index_of_saved() &&
+    if (prepared_cels[i].method == index_of_saved() && prepared_cels[i].device == device &&
         !_wcsicmp(path, prepared_cels[i].path))
       return TRUE;
   return FALSE;
@@ -97,7 +98,7 @@ static void WINAPI admitted(const WCHAR* path, HANDLE loaded) {
       info.nFileSizeLow > 256u * 1024 * 1024 || !chosen(method, dir))
     goto done;
   for (Pending* p = queue; p; p = p->next)
-    if (!_wcsicmp(p->path, path) && !wcscmp(p->method, method) &&
+    if (!_wcsicmp(p->path, path) && !wcscmp(p->method, method) && p->device == device &&
         info.nFileIndexLow == p->identity.nFileIndexLow &&
         info.nFileIndexHigh == p->identity.nFileIndexHigh &&
         !CompareFileTime(&info.ftLastWriteTime, &p->identity.ftLastWriteTime))
@@ -116,6 +117,7 @@ static void WINAPI admitted(const WCHAR* path, HANDLE loaded) {
   }
   if (raster) {
     p->ticket = enqueue_recognition();
+    p->device = device;
     wcscpy(p->method, method);
     wcscpy(p->path, path);
     p->identity = info;
@@ -137,7 +139,7 @@ static BOOL launch_preload(Pending* p, DWORD threads) {
   WCHAR cmd[4 * MAX_PATH + 160];
   const WCHAR* ext = wcsrchr(p->path, L'.');
   swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" \"%ls\" %lu \"%ls\" \"%ls\" %ls %lu", helper,
-           p->map_name, p->size, p->method, cache_dir, ext + 1, threads);
+           p->map_name, p->size, p->method, cache_dirs[p->device], ext + 1, threads);
   STARTUPINFOW si = {sizeof(si)};
   PROCESS_INFORMATION pi = {0};
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {0};
@@ -181,7 +183,7 @@ static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
   BOOL busy = loading();
   for (Pending** link = &queue; *link;) {
     Pending* p = *link;
-    BOOL outdated = wcscmp(p->method, methods[index_of_saved()].exe) != 0;
+    BOOL outdated = p->device != device || wcscmp(p->method, methods[index_of_saved()].exe) != 0;
     if (!p->ticket && !outdated) {
       p->ticket = enqueue_recognition();
       if (!p->ticket)
@@ -239,6 +241,7 @@ static void CALLBACK poll_jobs(HWND w, UINT msg, UINT_PTR id, DWORD time) {
       unsigned i = prepared_next++ % ARRAYSIZE(prepared_cels);
       wcscpy(prepared_cels[i].path, p->path);
       prepared_cels[i].method = index_of_saved();
+      prepared_cels[i].device = p->device;
     }
     if (p->job)
       CloseHandle(p->job);

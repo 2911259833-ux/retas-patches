@@ -4,4 +4,4 @@
 
 在 Stylos 目录下，用该环境安装 pnnx 后执行 `python StylosDeepSketch64.py --prepare-vulkan`。转换器读取 UDF 权重，进行两种输入尺寸的 FP32 对比，通过后把模型保存在 `%LOCALAPPDATA%\RETAS\RasterModels`。可以用 `STYLOS_NEURAL_MODELS` 指定其他目录。更新权重后重新转换。
 
-重启 Stylos，在位图识别设置中选择 Deep Sketch。已转换并匹配当前权重的距离场和关键点网络通过 ncnn 在 Vulkan 上运行。NDC、拓扑修复和矢量输出使用 CPU。未转换或设置 `STYLOS_NEURAL_DEVICE=cpu` 时使用 CPU 推理。
+重启 Stylos，在位图识别设置中选择 Deep Sketch。已转换并匹配当前权重的距离场和关键点网络通过 ncnn 在 Vulkan 上运行。NDC、拓扑修复和矢量输出使用 CPU。在「环境设置 → 位图线条识别」选择 CPU 可直接运行原模型。选择 Vulkan 需要已转换且与当前权重匹配的模型。

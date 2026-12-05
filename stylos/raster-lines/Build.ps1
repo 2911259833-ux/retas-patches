@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 # worker and its numerical libraries are local to this plugin.
 $compiler = Get-Command g++.exe -ErrorAction Stop
 $toolbin = Split-Path $compiler.Source
-$work = Join-Path $BuildDirectory 'polyvector'
+$work = Join-Path $BuildDirectory 'raster-lines'
 $dest = Join-Path $OutputDirectory 'native'
 New-Item -ItemType Directory -Force $work,$dest | Out-Null
 $deps = Get-Content (Join-Path $PSScriptRoot 'native/dependencies.json') -Raw | ConvertFrom-Json
@@ -28,23 +28,27 @@ $cvInstall=Join-Path $work cv
 if($LASTEXITCODE){throw 'Configuring the OpenCV image kernels failed'}
 & $CMake --build "$work/opencv-build" --target install --parallel 4
 if($LASTEXITCODE){throw 'Building the OpenCV image kernels failed'}
-$prefixes=@($deps | Where-Object {$_.name -notin @('ncnn','source','opencv-src')} | ForEach-Object {Join-Path $work "$($_.name)/ucrt64"})
+$prefixes=@($deps | Where-Object {$_.name -eq 'eigen'} | ForEach-Object {Join-Path $work "$($_.name)/ucrt64"})
 $ncnn=Join-Path $work 'ncnn/ncnn-20261020-windows-vs2017-shared/x64'
 $prefixes+=$ncnn
-$source=Join-Path $work 'source/polyvec-0.1.0/src/polyvec'
 $build=Join-Path $work 'build'
-& $CMake -S (Join-Path $PSScriptRoot native) -B $build -G Ninja "-DCMAKE_PREFIX_PATH=$($prefixes -join ';')" "-Dncnn_path=$ncnn/lib/ncnn.lib" "-DOPENCV_KERNEL_DIR=$cvInstall" "-DOPENCV_CODEC_HEADERS=$cvSource/modules/imgcodecs/include" "-DPOLYVECTOR_SOURCE=$source" -DCMAKE_BUILD_TYPE=Release
-if($LASTEXITCODE){throw 'Configuring the flow worker failed'}
+& $CMake -S (Join-Path $PSScriptRoot native) -B $build -G Ninja "-DCMAKE_PREFIX_PATH=$($prefixes -join ';')" "-Dncnn_path=$ncnn/lib/ncnn.lib" "-DOPENCV_KERNEL_DIR=$cvInstall" -DCMAKE_BUILD_TYPE=Release
+if($LASTEXITCODE){throw 'Configuring the raster workers failed'}
 & $CMake --build $build --parallel 3
-if($LASTEXITCODE){throw 'Compiling the flow worker failed'}
-$exe=Join-Path $build StylosPolyvectorFlow64.exe
+if($LASTEXITCODE){throw 'Compiling the raster workers failed'}
 $fast=Join-Path $build StylosFastLines64.exe
-Copy-Item $exe,$fast $dest
-Copy-Item (Join-Path $PSScriptRoot 'native/keypoints.*') $dest
+$gaussian=Join-Path $build StylosGaussianLines64.exe
+$fine=Join-Path $build StylosFineLines64.exe
+Copy-Item $fast,$gaussian,$fine $dest
+Copy-Item (Join-Path $PSScriptRoot 'native/topology.bin') $dest
+foreach($model in @('brush','narrow')){
+    foreach($ext in @('param','bin')){ Copy-Item (Join-Path $PSScriptRoot "native/$model.$ext") $dest }
+}
 $directories=@($prefixes|ForEach-Object {Join-Path $_ bin})+@($toolbin)
 $seen=@{}; $pending = New-Object 'System.Collections.Generic.Queue[string]'
-$pending.Enqueue($exe)
 $pending.Enqueue($fast)
+$pending.Enqueue($gaussian)
+$pending.Enqueue($fine)
 while($pending.Count){
     $binary=$pending.Dequeue()
     $imports = & (Join-Path $toolbin objdump.exe) -p $binary | Select-String 'DLL Name:\s+(.+)$'
@@ -67,3 +71,4 @@ foreach($dir in $prefixes){
 }
 Copy-Item (Join-Path $PSScriptRoot native/THIRD-PARTY.txt) $notices
 Copy-Item (Join-Path $cvSource LICENSE) (Join-Path $notices OpenCV-LICENSE.txt)
+Copy-Item (Join-Path $cvSource '3rdparty/zlib/LICENSE') (Join-Path $notices zlib-LICENSE.txt)

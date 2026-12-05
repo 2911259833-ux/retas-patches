@@ -61,10 +61,6 @@ inline std::string recognize(const Frame& image, const WCHAR* executable,
     return status;
   };
   DWORD status = run(command);
-  // A driver fault is process-local. Retry the same trained model on CPU.
-  if ((status & 0x80000000u) &&
-      fs::path(executable).filename() == L"StylosPolyvectorFlow64.exe")
-    status = run(command + L" --cpu");
   if (status)
     throw std::runtime_error(
         "Raster recognition failed. See the backend settings and "

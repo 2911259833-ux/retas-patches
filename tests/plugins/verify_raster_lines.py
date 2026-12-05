@@ -1,4 +1,4 @@
-"""Run the installed native x64 backend on CPU and the default Vulkan/CPU device."""
+"""Run the installed native x64 backend with explicit CPU and the configured device."""
 from pathlib import Path
 from collections import Counter, defaultdict
 import argparse

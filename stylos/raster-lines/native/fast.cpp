@@ -1,5 +1,10 @@
 #define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <thread>
+#endif
+#include "light_lines.h"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +16,9 @@
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
+#ifdef STYLOS_FINE
+#include "narrow.h"
+#endif
 #include "bitmap.h"
 #include "fast_mask.h"
 #ifdef _OPENMP
@@ -46,7 +54,8 @@ struct Raster {
 
 // Minimum pooling preserves one-pixel lines when selecting tiles. The
 // local paper estimate removes broad fills and slow changes in illumination.
-int classify_tiles(const cv::Mat& gray, Raster& r, ClassifyRow kernel) {
+int classify_tiles(const cv::Mat& gray, Raster& r, ClassifyRow kernel,
+                   cv::Mat* stroke_tone = nullptr) {
   const int cols = (r.w + tile - 1) / tile, rows = (r.h + tile - 1) / tile;
   // Closing estimates paper under narrow strokes, including flat colour fills.
   cv::Mat local_paper, detail;
@@ -55,6 +64,8 @@ int classify_tiles(const cv::Mat& gray, Raster& r, ClassifyRow kernel) {
   cv::subtract(local_paper, gray, detail);
   cv::subtract(cv::Scalar::all(255), detail, detail);
   // Closing alone would erase the interior of a stroke wider than its window.
+  // Keep the local ink contrast for brush fitting before adding wide-fill seeds.
+  if (stroke_tone) detail.copyTo(*stroke_tone);
   cv::Mat deep_ink;
   // Scanned timing sheets can use blue paper. Anchor the wide-stroke
   // threshold to the paper tone so its entire textured surface is not ink.
@@ -300,18 +311,49 @@ std::vector<Eigen::Vector2d> refine(const Path& line, const cv::Mat& gray) {
 }
 }  // namespace
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 3 && !(argc == 4 && !wcscmp(argv[3], L"--cpu"))) return 2;
+#else
+int main(int argc, char** argv) {
+#endif
+  namespace fs = std::filesystem;
+  const bool cpu = argc == 4 && fs::path(argv[3]) == "--cpu";
+#ifdef STYLOS_FINE
+  const bool features = argc == 5 && fs::path(argv[3]) == "--features";
+  const bool topology = argc == 5 && fs::path(argv[3]) == "--topology";
+  const bool patches = argc == 5 && fs::path(argv[3]) == "--narrow-samples";
+  if (argc != 3 && !cpu && !features && !topology && !patches)
+    return 2;
+#elif defined(STYLOS_GAUSSIAN)
+  const bool export_splats = argc == 5 && fs::path(argv[3]) == "--splats";
+  if (!export_splats && argc != 3 && !cpu)
+    return 2;
+#else
+if (argc != 3 && !cpu)
+  return 2;
+#endif
   try {
+#ifdef STYLOS_FINE
+    if ((features || topology || patches) &&
+        (fs::weakly_canonical(argv[4]) == fs::weakly_canonical(argv[2]) ||
+         fs::weakly_canonical(argv[4]) == fs::weakly_canonical(argv[1])))
+      throw std::runtime_error("Graph report must have its own output path");
+#endif
+#ifdef _WIN32
     int threads =
         std::clamp(int(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), 1, 4);
+#else
+    int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, 4);
+#endif
     if (auto grant = std::getenv("STYLOS_RASTER_THREADS"))
       threads = std::clamp(std::atoi(grant), 1, threads);
     cv::setNumThreads(1);
 #ifdef _OPENMP
     omp_set_num_threads(threads);
 #endif
+#ifndef STYLOS_FINE
     auto kernel = select_mask_kernel();
+#endif
     auto start = Clock::now();
     auto stamp = [&](const char* name) {
       auto now = Clock::now();
@@ -322,18 +364,45 @@ int wmain(int argc, wchar_t** argv) {
             << " ms\n";
       start = now;
     };
+#ifdef STYLOS_FINE
+    Bitmap bitmap = read_bitmap(argv[1], true);
+#else
     Bitmap bitmap = read_bitmap(argv[1]);
+#endif
+    cv::Mat crossings;
     stamp("decode");
+#ifdef STYLOS_GAUSSIAN
+    Bitmap ink;
+    ink.x = bitmap.x;
+    ink.y = bitmap.y;
+    cv::Mat* stroke_tone = &ink.gray;
+#elif !defined(STYLOS_FINE)
+    cv::Mat* stroke_tone = nullptr;
+#endif
     Polylines lines;
     if (!bitmap.gray.empty()) {
       Raster raster(bitmap.gray.cols, bitmap.gray.rows);
-      int occupied = classify_tiles(bitmap.gray, raster, kernel.classify);
+#ifdef STYLOS_FINE
+      const char* pref = std::getenv("STYLOS_RASTER_DEVICE");
+      bool gpu = !cpu && pref && std::string(pref) == "vulkan";
+      auto root = fs::absolute(argv[0]).parent_path();
+      brush_ink(bitmap, crossings, root, threads, gpu);
+      stamp("brush");
+      for (int y = 3; y < raster.h - 3; ++y)
+        for (int x = 3; x < raster.w - 3; ++x) {
+          int ink = 255 - bitmap.gray.ptr<Byte>(y)[x];
+          raster.mask[y * raster.w + x] = Byte((ink >= 72) + (ink >= 128));
+        }
+#else
+      int occupied =
+          classify_tiles(bitmap.gray, raster, kernel.classify, stroke_tone);
       if (std::getenv("STYLOS_FAST_PROFILE"))
         std::cerr << kernel.name << " threads " << threads << " active "
                   << occupied << "/"
                   << ((raster.w + tile - 1) / tile) *
                          ((raster.h + tile - 1) / tile)
                   << " tiles\n";
+#endif
       stamp("classify");
       retain_ink(raster);
       stamp("hysteresis");
@@ -350,13 +419,31 @@ int wmain(int argc, wchar_t** argv) {
         } catch (...) {
 #pragma omp critical(fast_refine_error)
           {
-            if (!failure) failure = std::current_exception();
+            if (!failure)
+              failure = std::current_exception();
           }
         }
       }
-      if (failure) std::rethrow_exception(failure);
+      if (failure)
+        std::rethrow_exception(failure);
       stamp("refine");
     }
+#ifdef STYLOS_FINE
+    if (patches) {
+      narrow_refine(lines, bitmap, {}, threads, false, argv[4]);
+      return write_lines(argv[2], bitmap, lines);
+    }
+    reconstruct_topology(
+        lines, bitmap, crossings, fs::absolute(argv[0]).parent_path(),
+        features || topology ? fs::path(argv[4]) : fs::path{}, features,
+        threads,
+        !cpu && std::getenv("STYLOS_RASTER_DEVICE") &&
+            std::string(std::getenv("STYLOS_RASTER_DEVICE")) == "vulkan");
+    stamp("topology");
+#elif defined(STYLOS_GAUSSIAN)
+    gaussian_curves(lines, ink, export_splats ? fs::path(argv[4]) : fs::path{});
+    stamp("gaussian");
+#endif
     int status = write_lines(argv[2], bitmap, lines);
     stamp("write");
     return status;

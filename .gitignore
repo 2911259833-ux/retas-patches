@@ -391,3 +391,7 @@
 !/stylos/raster-lines/native/*
 !/stylos/raster-neural/
 !/stylos/raster-neural/*
+!/tests/plugins/verify_light_lines.py
+!/tests/plugins/verify_brush_lines.py
+!/tests/plugins/verify_topology_lines.py
+!/tests/plugins/verify_narrow_lines.py

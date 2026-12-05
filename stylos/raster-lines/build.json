@@ -11,7 +11,7 @@
   "runtimeBuild": "Build.ps1",
   "runtimeCMake": true,
   "assetDirectory": "native",
-  "notices": ["BENCHMARKS.md"],
+  "notices": ["BENCHMARKS.md", "NARROW-TRAINING.md"],
   "workerBuild": {
     "script": "../line-selection/build_worker.py",
     "directory": "line-worker",

@@ -9,9 +9,10 @@ typedef struct {
 } Method;
 static Method methods[32];
 static int count;
-static WCHAR saved[64] = L"polyvector-flow";
+static WCHAR saved[64] = L"fine-junction-lines";
+static DWORD device;  /* 0 = CPU, 1 = Vulkan */
 static HMODULE module;
-static WCHAR cache_dir[MAX_PATH];
+static WCHAR cache_dirs[2][MAX_PATH];
 static const WCHAR key[] = L"Software\\RETAS\\Stylos\\RasterLines";
 static BOOL register_method(const WCHAR* id, const WCHAR* name, const WCHAR* exe, BOOL builtin) {
   if (!id || !name || !exe || !*id || !*exe || wcslen(id) >= 64 ||
@@ -49,7 +50,7 @@ static BOOL WINAPI chosen(WCHAR out[MAX_PATH], WCHAR cache[MAX_PATH]) {
   if (!count || !out || !cache)
     return FALSE;
   wcscpy(out, methods[index_of_saved()].exe);
-  wcscpy(cache, cache_dir);
+  wcscpy(cache, cache_dirs[device]);
   return TRUE;
 }
 #include "preload.h"
@@ -60,6 +61,9 @@ static INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   for (int i = 0; i < count; ++i)
     SendDlgItemMessageW(w, 403, CB_ADDSTRING, 0, (LPARAM)methods[i].label);
   SendDlgItemMessageW(w, 403, CB_SETCURSEL, index_of_saved(), 0);
+  SendDlgItemMessageW(w, 404, CB_ADDSTRING, 0, (LPARAM)L"CPU");
+  SendDlgItemMessageW(w, 404, CB_ADDSTRING, 0, (LPARAM)L"Vulkan");
+  SendDlgItemMessageW(w, 404, CB_SETCURSEL, device, 0);
   return TRUE;
 }
 static HWND WINAPI page(HWND parent, RECT r) {
@@ -71,9 +75,15 @@ static HWND WINAPI page(HWND parent, RECT r) {
 }
 static void WINAPI accept_settings(HWND p) {
   int i = (int)SendDlgItemMessageW(p, 403, CB_GETCURSEL, 0, 0);
-  if (i < 0 || i >= count)
+  int selected = (int)SendDlgItemMessageW(p, 404, CB_GETCURSEL, 0, 0);
+  if (i < 0 || i >= count || selected < 0 || selected > 1)
     return;
-  if (wcscmp(saved, methods[i].id)) rescan_methods = TRUE;
+  if (!SetEnvironmentVariableW(L"STYLOS_RASTER_DEVICE", selected ? L"vulkan" : L"cpu"))
+    return;
+  if (wcscmp(saved, methods[i].id) || device != (DWORD)selected)
+    rescan_methods = TRUE;
+  device = (DWORD)selected;
+  RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Device", REG_DWORD, &device, sizeof(device));
   wcscpy(saved, methods[i].id);
   RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Method", REG_SZ, saved,
                   (wcslen(saved) + 1) * sizeof(WCHAR));
@@ -85,22 +95,35 @@ BOOL WINAPI RetasPluginInit(const RetasHost* host, RetasPlugin* p) {
                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                      (LPCWSTR)RetasPluginInit, &module);
   DWORD bytes = sizeof(saved);
-  RegGetValueW(HKEY_CURRENT_USER, key, L"Method", RRF_RT_REG_SZ, NULL, saved,
-               &bytes);
-  if (!register_method(L"polyvector-flow", L"Keypoint-Driven PolyVector Flow",
-                       L"StylosPolyvectorFlow64.exe", TRUE) ||
+  if (RegGetValueW(HKEY_CURRENT_USER, key, L"Method", RRF_RT_REG_SZ, NULL, saved,
+                   &bytes) != ERROR_SUCCESS)
+    wcscpy(saved, L"fine-junction-lines");
+  if (!register_method(L"fine-junction-lines", L"极锐角、三线与近邻线",
+                       L"StylosFineLines64.exe", TRUE) ||
       !register_method(L"fast-centerline", L"快速中心线（分块细化）",
-                       L"StylosFastLines64.exe", TRUE))
+                       L"StylosFastLines64.exe", TRUE) ||
+      !register_method(L"gaussian-lines", L"轻量高斯曲线重建",
+                       L"StylosGaussianLines64.exe", TRUE))
     return FALSE;
-  DWORD n = GetTempPathW(MAX_PATH, cache_dir);
+  bytes = sizeof(device);
+  if (RegGetValueW(HKEY_CURRENT_USER, key, L"Device", RRF_RT_REG_DWORD, NULL,
+                   &device, &bytes) != ERROR_SUCCESS || device > 1)
+    device = 0;
+  if (!SetEnvironmentVariableW(L"STYLOS_RASTER_DEVICE", device ? L"vulkan" : L"cpu"))
+    return FALSE;
+  WCHAR root[MAX_PATH];
+  DWORD n = GetTempPathW(MAX_PATH, root);
   if (!n || n + 70 >= MAX_PATH)
     return FALSE;
-  wcscat(cache_dir, L"StylosRasterLines");
-  CreateDirectoryW(cache_dir, NULL);
-  swprintf(cache_dir + wcslen(cache_dir), 70, L"\\%lu-%lu",
-           GetCurrentProcessId(), GetTickCount());
-  if (!CreateDirectoryW(cache_dir, NULL))
-    return FALSE;
+  wcscat(root, L"StylosRasterLines");
+  CreateDirectoryW(root, NULL);
+  DWORD session = GetTickCount();
+  for (unsigned d = 0; d < 2; ++d) {
+    swprintf(cache_dirs[d], MAX_PATH, L"%ls\\%lu-%lu-%u", root,
+             GetCurrentProcessId(), session, d);
+    if (!CreateDirectoryW(cache_dirs[d], NULL))
+      return FALSE;
+  }
   if (!init_preload(host))
     return FALSE;
   p->create_page = page;

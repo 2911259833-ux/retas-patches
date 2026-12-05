@@ -20,13 +20,6 @@ class Recognition {
             info.UseShellExecute=false; info.CreateNoWindow=true; info.RedirectStandardError=true;
             using (var child = Process.Start(info)) {
                 string error=child.StandardError.ReadToEnd();child.WaitForExit();
-                if(child.ExitCode < 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("STYLOS_NEURAL_DEVICE"))) {
-                    info.EnvironmentVariables["STYLOS_NEURAL_DEVICE"]="cpu";
-                    using(var retry=Process.Start(info)){
-                        error+="\r\nCPU retry\r\n"+retry.StandardError.ReadToEnd();retry.WaitForExit();
-                        File.WriteAllText(log,error);return retry.ExitCode;
-                    }
-                }
                 if(child.ExitCode!=0) File.WriteAllText(log,error);
                 return child.ExitCode;
             }

@@ -392,7 +392,7 @@ static void start_impl(BOOL held, const RECT* region, BOOL warm) {
     return;
   }
   BOOL reuse = standby && !region && w == canvas && valid_context(view) &&
-               !wcscmp(backend, state->method) &&
+               !wcscmp(backend, state->method) && !wcscmp(cache_dir, state->cache) &&
                WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
   if (reuse && !standby_dirty) {
     promote(view, held);
@@ -519,7 +519,7 @@ static void warm_active_canvas(BYTE* view) {
   static BYTE *last_doc, *last_layer, *last_item;
   static int last_cursor;
   static HWND last_window;
-  static WCHAR last_method[MAX_PATH];
+  static WCHAR last_method[MAX_PATH], last_cache[MAX_PATH];
   DWORD now = GetTickCount();
   if (now - checked < 250 || GetCapture() || keys() || !IsWindowEnabled(frame))
     return;
@@ -543,7 +543,7 @@ static void warm_active_canvas(BYTE* view) {
   int cursor = history(doc, &item);
   if (attempt_epoch == warm_epoch && info.window == last_window &&
       last_doc == doc && last_layer == owner && last_item == item &&
-      last_cursor == cursor && !wcscmp(last_method, method)) {
+      last_cursor == cursor && !wcscmp(last_method, method) && !wcscmp(last_cache, dir)) {
     finish_preparation(TaskCancelled);
     return;
   }
@@ -568,6 +568,7 @@ static void warm_active_canvas(BYTE* view) {
   last_item = item;
   last_cursor = cursor;
   wcscpy(last_method, method);
+  wcscpy(last_cache, dir);
   start_impl(FALSE, NULL, TRUE);
   if (!state) finish_preparation(TaskFailed);
 }
@@ -655,7 +656,7 @@ static LRESULT CALLBACK frame_proc(HWND w, UINT m, WPARAM wp, LPARAM lp,
         stop();
       else {
         WCHAR method[MAX_PATH] = L"", dir[MAX_PATH] = L"";
-        if (!line_source(layer, method, dir) || wcscmp(method, state->method))
+        if (!line_source(layer, method, dir) || wcscmp(method, state->method) || wcscmp(dir, state->cache))
           stop();
         else if (keys() && GetForegroundWindow() == frame) {
           const RetasModifiers* mods = runtime->service(RETAS_LINE_MODIFIERS);
