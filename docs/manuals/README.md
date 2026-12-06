@@ -10,6 +10,7 @@
 | 为命令单独分配方括号等标点键 | [扩展单键快捷键](../../stylos/extended-shortcuts/) |
 | 同时启动多个 Stylos 窗口 | [允许多开](../../stylos/multiple-instances/) |
 | 放大高分屏上的菜单、按钮和文字 | [高 DPI 界面](high-dpi.md) |
+| 用三个圆周点绘制矢量圆 | [三点画圆](../../stylos/three-point-circle/README.md) |
 | 为打字、作画和快捷键显示动画特效 | [Ridiculous Inbetweener（神经病中割）](../../stylos/ridiculous-inbetweener/README.md) |
 | 在同一画布编辑多张胶片、追加或移除胶片 | [多胶片画布](../../stylos/multi-cel/README.md) |
 | 在画布上选中线条、生成原生矢量图层 | [线条选中](../../stylos/line-selection/README.md) |

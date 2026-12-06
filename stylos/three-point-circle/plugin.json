@@ -1,0 +1,9 @@
+{
+  "schema": 4,
+  "host": "stylos-2.6.0-x86",
+  "id": "three-point-circle",
+  "name": "三点画圆",
+  "version": "0.1.1",
+  "module": "module.dll",
+  "tags": ["作画工具"]
+}

@@ -1,0 +1,6 @@
+{
+  "licenseFile": "../../LICENSE",
+  "package": "Stylos-Three-Point-Circle-x86.zip",
+  "sources": ["stylos/three-point-circle/circle.c", "stylos/three-point-circle/preview.c"],
+  "libraries": ["gdiplus"]
+}
