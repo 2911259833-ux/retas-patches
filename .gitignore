@@ -409,3 +409,10 @@
 !/stylos/advanced-time-sheet/assets/
 !/stylos/advanced-time-sheet/assets/lucide/
 !/stylos/advanced-time-sheet/assets/lucide/*
+!/stylos/advanced-time-sheet/assets/recent-memo.json
+!/stylos/advanced-time-sheet/assets/app-icon/
+!/stylos/advanced-time-sheet/assets/app-icon/*
+!/stylos/advanced-time-sheet/assets/aqua-cheetah/
+!/stylos/advanced-time-sheet/assets/aqua-cheetah/*
+!/stylos/advanced-time-sheet/tests/fixtures/
+!/stylos/advanced-time-sheet/tests/fixtures/**

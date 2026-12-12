@@ -1,0 +1,857 @@
+{
+  "categories": [
+    {
+      "id": "plain",
+      "weight": 50
+    },
+    {
+      "id": "practical",
+      "weight": 25
+    },
+    {
+      "id": "facts",
+      "weight": 10
+    },
+    {
+      "id": "date",
+      "weight": 10
+    },
+    {
+      "id": "humor",
+      "weight": 5
+    }
+  ],
+  "countdownChance": 20,
+  "stateChance": 15,
+  "entries": [
+    {
+      "id": "placeholder",
+      "text": "记点什么吧……",
+      "category": "plain",
+      "weight": 1
+    },
+    {
+      "id": "avengers",
+      "text": "《复仇者联盟5：毁灭之日》将于12月16日上映",
+      "category": "event",
+      "weight": 1,
+      "until": "2026-12-16",
+      "lock": "avengers"
+    },
+    {
+      "id": "last-drawing",
+      "text": "最后一张了，真的吗？",
+      "category": "state",
+      "weight": 1,
+      "rule": "lastDrawing"
+    },
+    {
+      "id": "humor-01",
+      "text": "CELSYS 是个外行。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-02",
+      "text": "2014 年之后，故事仍在继续。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-03",
+      "text": "灵感不一定发生在工作时间。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-04",
+      "text": "喝口水再画。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-05",
+      "text": "ChatGPT 太好用了。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-06",
+      "text": "It just works.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-07",
+      "text": "32 位也有春天。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-08",
+      "text": "64 位，迟早的事。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-09",
+      "text": "这不是 Bug，这是 Feature。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-10",
+      "text": "经典不需要重制。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-11",
+      "text": "Designed for humans.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-12",
+      "text": "2014 年并不是世界末日。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-13",
+      "text": "Powered by coffee and questionable decisions.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-14",
+      "text": "Hello, World.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-15",
+      "text": "没有订阅制。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-16",
+      "text": "建议不要重启宇宙。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-17",
+      "text": "此处留白。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-18",
+      "text": "此处故意留白。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-19",
+      "text": "Nothing to see here.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-20",
+      "text": "这句话是随机出现的。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-21",
+      "text": "这双眼睛没有在监视你。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-22",
+      "text": "这里本来没有字。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-23",
+      "text": "No comment.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-24",
+      "text": "这不是用户协议。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-25",
+      "text": "你发现了一条普通彩蛋。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-26",
+      "text": "窗外也有动画。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-27",
+      "text": "偶尔看看远处。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-28",
+      "text": "Somewhere, it’s morning.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-29",
+      "text": "Tomorrow is another frame.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-30",
+      "text": "Think different.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-31",
+      "text": "One more thing.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-32",
+      "text": "Hello, again.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-33",
+      "text": "Stay hungry. Stay foolish.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-34",
+      "text": "32 位，尚未退休。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-35",
+      "text": "停止更新不等于停止使用。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-36",
+      "text": "未来兼容过去。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-37",
+      "text": "Everything is under control.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-38",
+      "text": "菠萝到底能不能放在披萨上？",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-39",
+      "text": "麦当劳的薯条还是刚出锅的好吃。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-40",
+      "text": "希望有一天 Adobe 不再采用订阅制。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-41",
+      "text": "Some things take time.",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-42",
+      "text": "明天还有明天的事。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "humor-43",
+      "text": "如果没有灵感，可以先空着。",
+      "category": "humor",
+      "weight": 1
+    },
+    {
+      "id": "practical-01",
+      "text": "今天中午吃什么？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-02",
+      "text": "晚上吃什么？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-03",
+      "text": "周末有什么安排？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-04",
+      "text": "有想看的电影吗？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-05",
+      "text": "有什么事情怕忘记？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-06",
+      "text": "最近有什么想学的东西？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-07",
+      "text": "想看的电影可以记在这里。",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-08",
+      "text": "今天要完成几张？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-09",
+      "text": "这卡什么时候交？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-10",
+      "text": "检查一下交付日期。",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-11",
+      "text": "刚才想到的点子可以记在这里。",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-12",
+      "text": "明天到公司先做什么？",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "practical-13",
+      "text": "下班前检查一下文件。",
+      "category": "practical",
+      "weight": 1
+    },
+    {
+      "id": "facts-01",
+      "text": "《白雪公主》上映于1937年。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-02",
+      "text": "卓别林出生于1889年，早于卢米埃尔兄弟1895年在巴黎的售票放映。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-03",
+      "text": "《千与千寻》是2002年柏林电影节金熊奖的并列获奖影片。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-04",
+      "text": "据迪士尼流传的说法，米老鼠最初差点被命名为莫蒂默。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-05",
+      "text": "《玩具总动员》上映于1995年。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-06",
+      "text": "奥逊·威尔斯开拍《公民凯恩》时只有25岁。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-07",
+      "text": "早期默片的放映帧率因影片和影院而异。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-08",
+      "text": "世界上第一部获得奥斯卡最佳动画长片奖的电影是《怪物史瑞克》。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-09",
+      "text": "《幻想曲》在1940年就尝试了多声道电影放映。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-10",
+      "text": "《铁臂阿童木》于1963年开始在日本电视台播出。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-11",
+      "text": "章鱼有三颗心脏。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-12",
+      "text": "鲨鱼谱系的早期化石早于已知最早的树木化石。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-13",
+      "text": "我们看到的星空，其实是不同年代的光。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-14",
+      "text": "地球上的一天并不总是24小时。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-15",
+      "text": "蝴蝶可以用脚感知味道。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-16",
+      "text": "月球上的脚印不会被风吹走。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-17",
+      "text": "太阳系的大部分质量集中在太阳上。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-18",
+      "text": "月球每年远离地球约3.8厘米。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-19",
+      "text": "第一台 Macintosh 发布于1984年。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-20",
+      "text": "Photoshop 1.0 发布于1990年。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-21",
+      "text": "世界上第一个网站至今仍可访问其历史版本。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-22",
+      "text": "二维码诞生于1994年的日本。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-23",
+      "text": "计算机鼠标最初曾使用木制外壳。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-24",
+      "text": "皮克斯曾经是一家销售计算机硬件的公司。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-25",
+      "text": "蓝牙的名字来自一位中世纪丹麦国王。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-26",
+      "text": "USB 的全称是通用串行总线。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-27",
+      "text": "第一代 iPhone 发布时还没有 App Store。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "facts-28",
+      "text": "米开朗基罗首先把自己视为雕塑家。",
+      "category": "facts",
+      "weight": 1
+    },
+    {
+      "id": "date-weekday",
+      "text": "今天是星期{weekday}。",
+      "category": "date",
+      "weight": 1,
+      "rule": "weekday"
+    },
+    {
+      "id": "date-weekend",
+      "text": "距离周末还有 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "weekend"
+    },
+    {
+      "id": "date-monthEnd",
+      "text": "距离本月结束还有 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "monthEnd"
+    },
+    {
+      "id": "date-newYear",
+      "text": "距离元旦还有 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "newYear"
+    },
+    {
+      "id": "date-christmas",
+      "text": "距离圣诞节还有 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "christmas"
+    },
+    {
+      "id": "date-dayOfYear",
+      "text": "今天是今年的第 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "dayOfYear"
+    },
+    {
+      "id": "date-yearRemaining",
+      "text": "今年还剩 {n} 天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "yearRemaining"
+    },
+    {
+      "id": "date-monthLast",
+      "text": "今天是本月最后一天。",
+      "category": "date",
+      "weight": 1,
+      "rule": "monthLast"
+    },
+    {
+      "id": "date-friday",
+      "text": "明天是星期六。",
+      "category": "date",
+      "weight": 1,
+      "rule": "friday"
+    },
+    {
+      "id": "holiday-spring",
+      "text": "新春快乐",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "lunar:1:1",
+      "daysAhead": 30,
+      "countdown": "距离春节还有 {n} 天。"
+    },
+    {
+      "id": "holiday-lantern",
+      "text": "元宵节快乐",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "lunar:1:15",
+      "daysAhead": 7,
+      "countdown": "距离元宵节还有 {n} 天。"
+    },
+    {
+      "id": "holiday-qingming",
+      "text": "今天是清明节。",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "qingming",
+      "daysAhead": 7,
+      "countdown": "距离清明节还有 {n} 天。"
+    },
+    {
+      "id": "holiday-labor",
+      "text": "今天是劳动节。",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "fixed:5:1",
+      "daysAhead": 7,
+      "countdown": "距离五一还有 {n} 天。"
+    },
+    {
+      "id": "holiday-dragon",
+      "text": "今天吃粽子了吗？",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "lunar:5:5",
+      "daysAhead": 7,
+      "countdown": "距离端午节还有 {n} 天。"
+    },
+    {
+      "id": "holiday-qixi",
+      "text": "今天是七夕。",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "lunar:7:7",
+      "daysAhead": 7,
+      "countdown": "距离七夕还有 {n} 天。"
+    },
+    {
+      "id": "holiday-midautumn",
+      "text": "中秋快乐",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "lunar:8:15",
+      "daysAhead": 7,
+      "countdown": "距离中秋节还有 {n} 天。"
+    },
+    {
+      "id": "holiday-national",
+      "text": "国庆快乐",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "fixed:10:1",
+      "daysAhead": 30,
+      "countdown": "距离国庆还有 {n} 天。"
+    },
+    {
+      "id": "holiday-eve",
+      "text": "年夜饭吃什么？",
+      "category": "holiday",
+      "weight": 1,
+      "rule": "eve",
+      "daysAhead": 7,
+      "countdown": "距离除夕还有 {n} 天。"
+    },
+    {
+      "id": "anniversary-01",
+      "text": "Merry Christmas",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "12-24",
+      "annualEnd": "12-25"
+    },
+    {
+      "id": "anniversary-02",
+      "text": "Happy New Year",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "01-01",
+      "annualEnd": "01-01"
+    },
+    {
+      "id": "anniversary-03",
+      "text": "Happy Halloween",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "10-31",
+      "annualEnd": "10-31"
+    },
+    {
+      "id": "anniversary-04",
+      "text": "May the Force be with you.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "05-04",
+      "annualEnd": "05-04"
+    },
+    {
+      "id": "anniversary-05",
+      "text": "今天是国际动画日。",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "10-28",
+      "annualEnd": "10-28"
+    },
+    {
+      "id": "anniversary-06",
+      "text": "Happy Birthday, Mickey.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "11-18",
+      "annualEnd": "11-18"
+    },
+    {
+      "id": "anniversary-07",
+      "text": "新年快乐。",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "01-01",
+      "annualEnd": "01-01"
+    },
+    {
+      "id": "anniversary-08",
+      "text": "Happy Valentine’s Day",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "02-14",
+      "annualEnd": "02-14"
+    },
+    {
+      "id": "anniversary-09",
+      "text": "今天的 Bug 不一定是真的。",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "04-01",
+      "annualEnd": "04-01"
+    },
+    {
+      "id": "anniversary-10",
+      "text": "Happy Earth Day",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "04-22",
+      "annualEnd": "04-22"
+    },
+    {
+      "id": "anniversary-11",
+      "text": "今天适合不工作。",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "05-01",
+      "annualEnd": "05-01"
+    },
+    {
+      "id": "anniversary-12",
+      "text": "Happy Children’s Day",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "06-01",
+      "annualEnd": "06-01"
+    },
+    {
+      "id": "anniversary-13",
+      "text": "Happy Birthday, Donald.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "06-09",
+      "annualEnd": "06-09"
+    },
+    {
+      "id": "anniversary-14",
+      "text": "Happy Birthday, Pixar.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "02-03",
+      "annualEnd": "02-03"
+    },
+    {
+      "id": "anniversary-15",
+      "text": "Happy Birthday, Steve.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "02-24",
+      "annualEnd": "02-24"
+    },
+    {
+      "id": "anniversary-16",
+      "text": "Happy Birthday, Marty.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "11-17",
+      "annualEnd": "11-17"
+    },
+    {
+      "id": "anniversary-17",
+      "text": "Happy Birthday, Walt.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "12-05",
+      "annualEnd": "12-05"
+    },
+    {
+      "id": "anniversary-18",
+      "text": "Happy Birthday, Chris.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "07-30",
+      "annualEnd": "07-30"
+    },
+    {
+      "id": "anniversary-19",
+      "text": "Happy Birthday, Hayao.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "01-05",
+      "annualEnd": "01-05"
+    },
+    {
+      "id": "anniversary-20",
+      "text": "Happy Birthday, Macintosh.",
+      "category": "anniversary",
+      "weight": 1,
+      "annualStart": "01-24",
+      "annualEnd": "01-24"
+    }
+  ]
+}

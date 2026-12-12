@@ -126,14 +126,22 @@ namespace AdvancedTimeSheet
                 : events.Skip(anchor).Concat(events.Take(anchor));
         }
 
-        public static Conversion Apply(Layer layer)
+        public static Conversion Apply(Layer layer, HashSet<int> scope = null, int frameCount = int.MaxValue)
+        {
+            if (scope != null) return ApplySelection(layer, scope, frameCount);
+            return ConvertLayer(layer, null);
+        }
+
+        private static bool Supported(string text) =>
+            Symbols.IsDrawing(text) || Symbols.IsInbetween(text) || Symbols.IsClear(text) || Symbols.IsHold(text);
+
+        private static Conversion ConvertLayer(Layer layer, HashSet<int> scope)
         {
             var result = new Conversion();
             foreach (var entry in layer.Genga)
             {
                 string text = Symbols.Normalize(entry.Value);
-                if (!Symbols.IsDrawing(text) && !Symbols.IsInbetween(text) &&
-                    !Symbols.IsClear(text) && !Symbols.IsHold(text))
+                if (!Supported(text) && (scope == null || scope.Contains(entry.Key)))
                     result.Unsupported.Add(entry.Key);
             }
             if (result.Unsupported.Count != 0) return result;
@@ -174,7 +182,7 @@ namespace AdvancedTimeSheet
                 if (layer.ManualFrames.Contains(frame) ||
                     (layer.ManualTail.HasValue && frame >= layer.ManualTail.Value)) continue;
                 string text = Symbols.Normalize(entry.Value);
-                if (Symbols.IsHold(text) || Symbols.IsClear(text)) continue;
+                if (Symbols.IsHold(text) || Symbols.IsClear(text) || !Supported(text)) continue;
                 events.Add(frame);
                 if (Symbols.IsDrawing(text)) origins[frame] = "genga:" + text;
                 else if (!origins.ContainsKey(frame))
@@ -188,6 +196,16 @@ namespace AdvancedTimeSheet
                     origins[frame] = "inbetween:" + looseContext + ":" + frame;
                 }
             }
+            var previousUses = layer.DrawingAt.Values.ToLookup(id => id);
+            var inferredOrigins = events.Where(frame => layer.DrawingAt.ContainsKey(frame))
+                .GroupBy(frame => layer.DrawingAt[frame])
+                .Where(group => layer.Drawings[group.Key].Origin == null && layer.Drawings[group.Key].NativeLabel != null &&
+                    group.Count() == previousUses[group.Key].Count())
+                .Select(group => new { id = group.Key, origins = group.Select(frame => origins[frame]).Distinct().ToArray() })
+                .Where(item => item.origins.Length == 1)
+                .GroupBy(item => item.origins[0])
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => layer.Drawings[group.Single().id]);
             int number = 0;
             foreach (int frame in NumberingOrder(layer, segments, events, origins))
             {
@@ -199,7 +217,10 @@ namespace AdvancedTimeSheet
                     string legacy;
                     if (!previousOrigins.TryGetValue(frame, out legacy) ||
                         !existing.TryGetValue(legacy, out drawing) || claimed.Contains(drawing.Id))
-                        drawing = new Drawing();
+                    {
+                        if (!inferredOrigins.TryGetValue(origin, out drawing) || claimed.Contains(drawing.Id) ||
+                            manualIds.Contains(drawing.Id)) drawing = new Drawing();
+                    }
                 }
                 claimed.Add(drawing.Id);
                 drawing.Origin = origin;
@@ -238,6 +259,57 @@ namespace AdvancedTimeSheet
             foreach (string id in layer.Drawings.Keys.ToArray())
                 if (!activeIds.Contains(id) && !layer.Drawings[id].Managed && !layer.Drawings[id].Locked)
                     layer.Drawings.Remove(id);
+            return result;
+        }
+
+        private static Conversion ApplySelection(Layer layer, HashSet<int> scope, int frameCount)
+        {
+            var entire = layer.Copy();
+            var result = ConvertLayer(entire, scope);
+            if (result.Unsupported.Count != 0) return result;
+            var outsideIds = new HashSet<string>(layer.DrawingAt.Where(entry => !scope.Contains(entry.Key)).Select(entry => entry.Value));
+            foreach (int frame in scope)
+            {
+                if (frame >= frameCount - 1 || scope.Contains(frame + 1)) continue;
+                var exposure = layer.ExposureAtFrame(frame + 1);
+                if (exposure.DrawingId != null) outsideIds.Add(exposure.DrawingId);
+            }
+            var outsideLabels = outsideIds.ToDictionary(id => layer.Drawings[id].Label, id => id);
+            var cues = layer.Douga.Keys.Concat(entire.Douga.Keys).Where(scope.Contains).Distinct().OrderBy(frame => frame).ToArray();
+            foreach (int frame in cues)
+            {
+                var draw = entire.DrawingAtFrame(frame);
+                if (draw == null) continue;
+                if (outsideIds.Contains(draw.Id) && layer.Drawings[draw.Id].Label != draw.Label ||
+                    outsideLabels.TryGetValue(draw.Label, out string id) && id != draw.Id)
+                    throw new InvalidOperationException("图层 " + layer.Name + " 的转记编号与选区外的画张冲突。请扩大选区后重试。");
+                if (draw.Origin != null && layer.Drawings.Values.Any(item => item.Id != draw.Id && item.Origin == draw.Origin))
+                    throw new InvalidOperationException("图层 " + layer.Name + " 的画张身份跨出选区。请扩大选区后重试。");
+            }
+            var before = layer.ActiveDrawings().Where(draw => draw.Managed).ToArray();
+            var edges = scope.Where(frame => frame < frameCount - 1 && !scope.Contains(frame + 1))
+                .OrderBy(frame => frame).Select(frame => {
+                    var exposure = layer.ExposureAtFrame(frame + 1);
+                    string text = exposure.Kind == ExposureKind.Empty ? "×" : layer.Cell(exposure.Start, true);
+                    var drawing = exposure.DrawingId == null ? null : layer.Drawings[exposure.DrawingId];
+                    return new { Frame = frame + 1, Exposure = exposure, Text = text, Drawing = drawing };
+                }).ToArray();
+            foreach (int frame in cues)
+            {
+                var draw = entire.DrawingAtFrame(frame);
+                if (draw != null && outsideIds.Contains(draw.Id)) draw = layer.Drawings[draw.Id];
+                layer.Set(frame, true, entire.Cell(frame, true), draw);
+            }
+            foreach (var edge in edges)
+            {
+                var after = layer.ExposureAtFrame(edge.Frame);
+                string text = after.Kind == ExposureKind.Empty ? "×" : layer.Cell(after.Start, true);
+                if (after.Kind != edge.Exposure.Kind || after.DrawingId != edge.Exposure.DrawingId || text != edge.Text)
+                    layer.Set(edge.Frame, true, edge.Text, edge.Drawing);
+            }
+            var active = new HashSet<string>(layer.DrawingAt.Values);
+            result.Detached.Clear();
+            result.Detached.AddRange(before.Where(draw => !active.Contains(draw.Id)));
             return result;
         }
     }

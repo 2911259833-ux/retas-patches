@@ -23,6 +23,8 @@ namespace AdvancedTimeSheet
             Current = Saved = sheet;
         }
         public void MarkSaved() { Saved = Current; }
+        internal void MarkSaved(Sheet snapshot) { Saved = snapshot; }
+        public void MarkUnsaved() { Saved = null; }
         public void Commit(Sheet next)
         {
             if (undo.Count == 40) undo.RemoveAt(0);
@@ -36,18 +38,33 @@ namespace AdvancedTimeSheet
             change(next);
             Commit(next);
         }
+        internal Sheet Peek(bool forward)
+        {
+            return forward ? (CanRedo ? redo.Peek() : null) : (CanUndo ? undo[undo.Count - 1] : null);
+        }
+
         public void Undo()
         {
             if (!CanUndo) return;
             redo.Push(Current);
-            Current = undo[undo.Count - 1];
+            Current = RestoreMergeReceipts(undo[undo.Count - 1], Current);
             undo.RemoveAt(undo.Count - 1);
         }
         public void Redo()
         {
             if (!CanRedo) return;
             undo.Add(Current);
-            Current = redo.Pop();
+            Current = RestoreMergeReceipts(redo.Pop(), Current);
+        }
+
+        private static Sheet RestoreMergeReceipts(Sheet target, Sheet previous)
+        {
+            var ids = new HashSet<string>(target.MergeReceipts.Select(receipt => receipt.Id));
+            var undone = previous.MergeReceipts.Where(receipt => !ids.Contains(receipt.Id)).ToArray();
+            if (undone.Length == 0) return target;
+            var copy = target.Copy();
+            foreach (var receipt in undone) copy.MergeReceipts.Add(receipt.WithUndone(true));
+            return copy;
         }
     }
 

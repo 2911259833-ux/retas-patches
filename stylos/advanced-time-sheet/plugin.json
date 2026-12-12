@@ -3,8 +3,8 @@
   "host": "stylos-2.6.0-x86",
   "id": "advanced-time-sheet",
   "name": "Advanced Time Sheet",
-  "version": "1.6.3",
+  "version": "1.6.34",
   "description": "Standalone animation exposure sheet and production tracker",
   "module": "AdvancedTimeSheetLauncher.dll",
-  "files": ["AdvancedTimeSheet.exe", "AdvancedTimeSheetSxf.exe"]
+  "files": ["AdvancedTimeSheet.exe", "AdvancedTimeSheet.Aqua.zip", "AdvancedTimeSheetRecent32.dll", "AdvancedTimeSheetRecent64.dll"]
 }

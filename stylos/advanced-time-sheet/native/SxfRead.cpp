@@ -2,9 +2,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <string>
 #include <set>
 #include <sstream>
+#include <string>
 #include <tuple>
 
 #include "retas/score.hpp"
@@ -128,6 +128,60 @@ static void resize_score(retas::ScoreData& score, int frames) {
   score.general.frame_count = frames;
 }
 
+static void write_staged_score(const retas::ScoreData& score,
+                               const std::filesystem::path& output) {
+  const auto bytes = retas::encode_score(score);
+  if (!(retas::decode_score(bytes) == score))
+    throw std::runtime_error("SXF stage verification failed.");
+  std::ofstream file(output, std::ios::binary | std::ios::noreplace);
+  if (!file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
+    throw std::runtime_error("Cannot write a new staged SXF.");
+  file.close();
+  if (!file)
+    throw std::runtime_error("Cannot finish the staged SXF.");
+}
+
+static int stage_layers(retas::ScoreData score,
+                        const std::filesystem::path& output) {
+  std::string line;
+  bool changed = false;
+  while (std::getline(std::cin, line)) {
+    std::istringstream row(line);
+    std::size_t index;
+    std::string hex, trailing;
+    if (!(row >> index >> hex) || (row >> trailing) ||
+        index > score.primary_layers.size() ||
+        score.general.layer_count >= retas::score_max_layers || hex.empty() ||
+        hex.size() > 16 || hex.size() % 2)
+      throw std::runtime_error("Invalid native layer insertion.");
+    retas::ScoreLayer layer;
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+      const int high = hex_value(hex[i]), low = hex_value(hex[i + 1]);
+      if (high < 0 || low < 0 || (high == 0 && low == 0))
+        throw std::runtime_error("Invalid native layer name.");
+      layer.name.push_back(static_cast<std::uint8_t>(high * 16 + low));
+    }
+    for (const auto* bank : {&score.primary_layers, &score.derived_layers})
+      if (std::any_of(bank->begin(), bank->end(), [&](const auto& existing) {
+            return existing.name == layer.name;
+          }))
+        throw std::runtime_error("Duplicate native layer name.");
+    // Match the upstream ScoreDocument insertion of a blank primary/derived
+    // pair.
+    layer.cells.resize(score.general.frame_count);
+    score.primary_layers.insert(score.primary_layers.begin() + index, layer);
+    score.derived_layers.insert(score.derived_layers.begin() + index, layer);
+    ++score.general.layer_count;
+    if (index <= static_cast<std::size_t>(score.general.current_layer))
+      ++score.general.current_layer;
+    changed = true;
+  }
+  if (!std::cin.eof() || !changed)
+    throw std::runtime_error("Missing native layer insertion.");
+  write_staged_score(score, output);
+  return 0;
+}
+
 static int stage(retas::ScoreData score, const std::filesystem::path& output,
                  int fps, int frames) {
   if (fps < 0 || fps > 120)
@@ -153,15 +207,7 @@ static int stage(retas::ScoreData score, const std::filesystem::path& output,
   }
   if (!std::cin.eof() || (touched.empty() && !fps && !frames))
     throw std::runtime_error("Missing or malformed native edits.");
-  const auto bytes = retas::encode_score(score);
-  if (!(retas::decode_score(bytes) == score))
-    throw std::runtime_error("SXF stage verification failed.");
-  std::ofstream file(output, std::ios::binary | std::ios::noreplace);
-  if (!file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
-    throw std::runtime_error("Cannot write a new staged SXF.");
-  file.close();
-  if (!file)
-    throw std::runtime_error("Cannot finish the staged SXF.");
+  write_staged_score(score, output);
   return 0;
 }
 
@@ -170,13 +216,20 @@ int wmain(int argc, wchar_t** argv) {
   if (_setmode(_fileno(stdout), _O_BINARY) == -1)
     return 2;
   const auto write_flag = L"--stage";
+  const auto layer_flag = L"--layers";
 #else
 int main(int argc, char** argv) {
   const auto write_flag = "--stage";
+  const auto layer_flag = "--layers";
 #endif
-  if (argc != 2 && argc != 5 && argc != 6)
+  if (argc != 2 && argc != 4 && argc != 5 && argc != 6)
     return 2;
   try {
+    if (argc == 4) {
+      if (std::filesystem::path(argv[1]) != layer_flag)
+        return 2;
+      return stage_layers(read_score(argv[2]), argv[3]);
+    }
     if (argc >= 5) {
       if (std::filesystem::path(argv[1]) != write_flag)
         return 2;

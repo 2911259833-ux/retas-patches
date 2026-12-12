@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
@@ -10,7 +11,11 @@ namespace AdvancedTimeSheet
     internal sealed partial class Editor
     {
         private readonly TimelineGrid drawingGrid = new TimelineGrid();
-        private TimelineGrid drawingSummary;
+        private TimelineGrid drawingSummary, summaryUnassigned;
+        private TimelineGrid personLayers, personTotals;
+        private Control summarySurface;
+        private ScrollableGridPage personPage;
+        private Sheet summarySheet;
         private ScrollableGridPage drawingPage, summaryPage;
         private readonly ToolStripButton timelineTab = new ToolStripButton("摄影表");
         private readonly ToolStripButton drawingTab = new ToolStripButton("画张清单");
@@ -58,11 +63,6 @@ namespace AdvancedTimeSheet
 
         private Control CreateWorkspace()
         {
-            var workspace = new TableLayoutPanel {
-                Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 1, RowCount = 2
-            };
-            workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            workspace.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var grids = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             grids.Controls.Add(CreateTimelineSurface());
             ConfigureDrawingGrid();
@@ -70,9 +70,8 @@ namespace AdvancedTimeSheet
             drawingPage.Hide();
             grids.Controls.Add(drawingPage);
             drawingGrid.CellBorderStyle = DataGridViewCellBorderStyle.Single;
-            drawingGrid.Paint += PaintEmptyRows;
-            workspace.Controls.Add(grids, 0, 0);
-            drawingSummary = ReadOnlyTable(DrawingCounts.Headings);
+            EnableEmptyRows(drawingGrid);
+            drawingSummary = ReadOnlyTable(DrawingCounts.Headings.Take(DrawingCounts.Headings.Length - 1).ToArray());
             drawingSummary.Margin = Padding.Empty;
             drawingSummary.BackgroundColor = Color.White;
             drawingSummary.Height = 145;
@@ -81,7 +80,7 @@ namespace AdvancedTimeSheet
             drawingSummary.BorderStyle = BorderStyle.None;
             drawingSummary.GridColor = Border;
             drawingSummary.CellBorderStyle = DataGridViewCellBorderStyle.Single;
-            drawingSummary.Paint += PaintEmptyRows;
+            EnableEmptyRows(drawingSummary);
             drawingSummary.EnableHeadersVisualStyles = false;
             drawingSummary.ColumnHeadersDefaultCellStyle.BackColor = Pale;
             drawingSummary.ColumnHeadersDefaultCellStyle.ForeColor = Ink;
@@ -96,39 +95,73 @@ namespace AdvancedTimeSheet
                 column.SortMode = DataGridViewColumnSortMode.NotSortable;
                 column.MinimumWidth = 105;
             }
+            var layerColumn = drawingSummary.Columns[0];
+            layerColumn.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            layerColumn.Width = layerColumn.MinimumWidth;
+            layerColumn.Frozen = true;
             summaryPage = new ScrollableGridPage(drawingSummary);
-            summaryPage.Hide();
-            grids.Controls.Add(summaryPage);
+            summarySurface = CreateSummarySurface();
+            summarySurface.Hide();
+            grids.Controls.Add(summarySurface);
 
             timelineTab.Checked = true;
             timelineTab.Click += delegate { ShowPage(false, false); };
             drawingTab.Click += delegate { ShowPage(true, false); };
             summaryToggle.Click += delegate { ShowPage(true, true); };
-            return workspace;
+            return grids;
         }
 
-        private static void PaintEmptyRows(object sender, PaintEventArgs e)
+        private static void EnableEmptyRows(TimelineGrid table)
         {
-            var table = (DataGridView)sender;
+            table.Paint += PaintEmptyRows;
+            // DataGridView can scroll existing pixels instead of repainting them.
+            // The decorative rows are outside the grid's own row collection.
+            EventHandler repaint = delegate {
+                var area = EmptyRowsBounds(table);
+                if (!area.IsEmpty) table.Invalidate(area);
+            };
+            table.Scroll += (sender, args) => repaint(sender, args);
+            table.SizeChanged += repaint;
+            table.ColumnWidthChanged += (sender, args) => repaint(sender, args);
+        }
+
+        private static Rectangle EmptyRowsBounds(DataGridView table)
+        {
             int top = table.ColumnHeadersHeight;
             if (table.RowCount != 0)
             {
                 var last = table.GetRowDisplayRectangle(table.RowCount-1,false);
-                if (last.IsEmpty) return;
+                if (last.IsEmpty) return Rectangle.Empty;
                 top = last.Bottom;
             }
             int bottom = table.ClientSize.Height;
             foreach (var bar in table.Controls.OfType<HScrollBar>())
                 if (bar.Visible) bottom = Math.Min(bottom,bar.Top);
-            if (top >= bottom) return;
-            using (var pen = new Pen(Border))
+            return top < bottom ? Rectangle.FromLTRB(0, top, table.ClientSize.Width, bottom) : Rectangle.Empty;
+        }
+
+        private static void PaintEmptyRows(object sender, PaintEventArgs e)
+        {
+            var table = (DataGridView)sender;
+            Rectangle area = EmptyRowsBounds(table);
+            if (!area.IntersectsWith(e.ClipRectangle)) return;
+            using (var background = new SolidBrush(table.BackgroundColor))
+                e.Graphics.FillRectangle(background, area);
+
+            var frozen = table.Columns.GetLastColumn(DataGridViewElementStates.Visible |
+                DataGridViewElementStates.Frozen, DataGridViewElementStates.None);
+            int frozenRight = frozen == null ? 0 : table.GetCellDisplayRectangle(frozen.Index, -1, true).Right;
+            using (var pen = new Pen(table.GridColor))
             {
-                for (int y = top + table.RowTemplate.Height-1; y < bottom; y += table.RowTemplate.Height)
-                    e.Graphics.DrawLine(pen,0,y,table.ClientSize.Width,y);
+                for (int y = area.Top + table.RowTemplate.Height - 1; y < area.Bottom; y += table.RowTemplate.Height)
+                    e.Graphics.DrawLine(pen, area.Left, y, area.Right - 1, y);
                 foreach (DataGridViewColumn column in table.Columns)
                 {
-                    var bounds = table.GetCellDisplayRectangle(column.Index,-1,true);
-                    if (bounds.Width > 0) e.Graphics.DrawLine(pen,bounds.Right-1,top,bounds.Right-1,bottom);
+                    if (!column.Visible) continue;
+                    var bounds = table.GetCellDisplayRectangle(column.Index, -1, false);
+                    int edge = bounds.Right - 1;
+                    if (bounds.Width > 0 && edge >= (column.Frozen ? area.Left : frozenRight) && edge < area.Right)
+                        e.Graphics.DrawLine(pen, edge, area.Top, edge, area.Bottom - 1);
                 }
             }
         }
@@ -149,9 +182,9 @@ namespace AdvancedTimeSheet
             previousUse.Image = IconImage("arrow-up"); nextUse.Image = IconImage("arrow-down"); closeLocation.Image = IconImage("x");
             pencil.Image = IconImage("pencil");
             loopMode.Image = IconImage("infinity");
-            pencil.AccessibleName = "填中割";
+            pencil.AccessibleName = "批量填原画";
             loopMode.AccessibleName = "循环";
-            toolTips.SetToolTip(loopMode,"循环编号或重复选区"); toolTips.SetToolTip(pencil,"填中割");
+            toolTips.SetToolTip(loopMode,"循环编号或重复选区"); toolTips.SetToolTip(pencil,"批量填原画");
             pencil.Click += delegate { SetLoop(false); };
             loopMode.Click += delegate { SetLoop(true); };
             var modes = new MetalPanel(false) { Margin = new Padding(0,0,11,0),
@@ -167,6 +200,7 @@ namespace AdvancedTimeSheet
             keyFillStrip.Controls.Add(keyBeatChoice);
             keyBeatChoice.Margin = new Padding(6,0,14,0);
             helpKeys.Margin = new Padding(0,0,12,0);
+            helpKeys.MinimumSize = new Size(0, AquaMetrics.ControlHeight);
             incrementChoice.Margin = new Padding(0,0,14,0);
 
 
@@ -251,7 +285,8 @@ namespace AdvancedTimeSheet
 
         private static Label Caption(string text)
         {
-            return new MetalLabel { Text = text, AutoSize = true, ForeColor = Ink, Margin = new Padding(0, 0, 5, 0), MinimumSize = new Size(0,27), TextAlign = ContentAlignment.MiddleLeft };
+            return new MetalLabel { Text = text, AutoSize = true, ForeColor = Ink, Margin = new Padding(0, 0, AquaMetrics.Space, 0),
+                MinimumSize = new Size(0, AquaMetrics.ControlHeight), TextAlign = ContentAlignment.MiddleLeft };
         }
 
         private void AddFillButton(Control row)
@@ -299,7 +334,7 @@ namespace AdvancedTimeSheet
         private static AquaNumber Number(int min, int max, int value, int width)
         {
             return new AquaNumber { Minimum = min, Maximum = max, Value = value, Width = width,
-                BackColor = Color.White, ForeColor = Ink, Margin = new Padding(0,2,0,0) };
+                BackColor = Color.White, ForeColor = Ink, Margin = Padding.Empty };
         }
 
         private static Control Field(string text, AquaNumber value)
@@ -400,7 +435,7 @@ namespace AdvancedTimeSheet
 
         private bool ApplyQuickFill()
         {
-            return ApplyQuickFill((plan, collisions) => MessageBox.Show(this,
+            return ApplyQuickFill((plan, collisions) => Prompt(this,
                 "从第 " + (plan.Start + 1) + " 帧填充时会改动 " + collisions + " 格已有数据。继续吗？",
                 "确认填充", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.OK);
@@ -447,7 +482,7 @@ namespace AdvancedTimeSheet
             drawingGrid.VirtualMode = true;
             drawingGrid.RowHeadersVisible = false;
             drawingGrid.AllowUserToAddRows = drawingGrid.AllowUserToDeleteRows = drawingGrid.AllowUserToResizeRows = false;
-            drawingGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+            drawingGrid.SelectionMode = DataGridViewSelectionMode.ColumnHeaderSelect;
             drawingGrid.MultiSelect = true;
             drawingGrid.RowTemplate.Height = 26;
             drawingGrid.EnableHeadersVisualStyles = false;
@@ -462,20 +497,36 @@ namespace AdvancedTimeSheet
                 e.Value = entry == null ? "" : Current.Layers[e.ColumnIndex].Drawings[entry.Id].Label;
             };
             drawingGrid.CellFormatting += (sender, e) => {
+                var theme = dark ? AquaTheme.Dark : AquaTheme.Light;
+                e.CellStyle.BackColor = theme.Paper;
+                e.CellStyle.ForeColor = theme.Text;
                 var entry = EntryAt(e.RowIndex, e.ColumnIndex);
                 if (entry == null) return;
                 if (entry.Role == DrawingRole.Key) e.CellStyle.Font = drawingBold;
+                if (entry.Role == DrawingRole.Key && keyFont != null) e.CellStyle.Font = keyFont;
+                if (focusMode)
+                {
+                    bool mine = focusWork.Contains(entry.Id);
+                    e.CellStyle.BackColor = mine ? AquaTheme.Dark.Pending : AquaTheme.Dark.Paper;
+                    e.CellStyle.ForeColor = mine ?
+                        (entry.Role == DrawingRole.Inbetween ? AquaTheme.Dark.InbetweenText : AquaTheme.Dark.PendingText) :
+                        AquaTheme.Dark.Muted;
+                    return;
+                }
                 Color? owner = DrawingColor(Current.Layers[e.ColumnIndex].Drawings[entry.Id]);
                 if (owner.HasValue) e.CellStyle.BackColor = Tint(owner.Value);
+                if (entry.Role == DrawingRole.Inbetween) e.CellStyle.ForeColor = theme.InbetweenText;
             };
             drawingGrid.CellPainting += (sender, e) => {
                 var entry = EntryAt(e.RowIndex, e.ColumnIndex);
                 if (entry == null) return;
                 Drawing drawing = Current.Layers[e.ColumnIndex].Drawings[entry.Id];
                 bool focus = drawingGrid.CurrentCellAddress == new Point(e.ColumnIndex, e.RowIndex);
-                if (!drawing.Complete && drawing.Assignee == null && !focus) return;
+                bool onLightTable = HasLightReference(e.ColumnIndex, true, drawing.NativeLabel ?? drawing.Label);
+                if (!drawing.Complete && drawing.Assignee == null && !focus && !onLightTable) return;
                 e.Paint(e.ClipBounds, e.PaintParts);
-                PaintDrawingState(e.Graphics, e.CellBounds, drawing);
+                PaintDrawingState(e, drawing);
+                if (onLightTable) PaintLightMarker(e);
                 if (focus) PaintGridFocus(e.Graphics, e.CellBounds);
                 e.Handled = true;
             };
@@ -486,10 +537,12 @@ namespace AdvancedTimeSheet
                 Person person;
                 string name = drawing.Assignee != null && people.TryGetValue(drawing.Assignee, out person) ? person.Name : "未分配";
                 e.ToolTipText = EntryInfo(entry, e.ColumnIndex, 0) + "\n" + name +
-                    (drawing.Complete ? " · 已完成" : " · 未完成");
+                    (drawing.Complete ? " · 已完成" : " · 未完成") +
+                    (HasLightReference(e.ColumnIndex, true, drawing.NativeLabel ?? drawing.Label) ? "\n已加入透光台" : "");
             };
             drawingGrid.CurrentCellChanged += (sender, e) => UpdateLocation();
             drawingGrid.CellMouseDown += (sender, e) => {
+                RememberLightClick(listLightClicks, e);
                 if (EntryAt(e.RowIndex, e.ColumnIndex) == null) return;
                 if (e.Button == MouseButtons.Left && (ModifierKeys & (Keys.Control | Keys.Shift)) == Keys.None)
                     drawingDragEnd = (drawingDragOrigin = new Point(e.ColumnIndex, e.RowIndex)).Value;
@@ -511,21 +564,31 @@ namespace AdvancedTimeSheet
                 SelectRectangle(drawingGrid, drawingDragOrigin.Value, end);
             };
             drawingGrid.MouseUp += (sender, e) => drawingDragOrigin = null;
+            drawingGrid.CellDoubleClick += (sender, e) => RunAction(() => {
+                var entry = EntryAt(e.RowIndex, e.ColumnIndex);
+                if (entry != null)
+                {
+                    var layer = Current.Layers[e.ColumnIndex];
+                    var drawing = layer.Drawings[entry.Id];
+                    OpenDrawing(layer, true, drawing.NativeLabel ?? drawing.Label);
+                }
+            });
             var menu = new ContextMenuStrip();
             menu.Renderer = new AquaMenu();
-            Add(menu.Items, "前往律表", GoToExposure);
-            var assign = new ToolStripMenuItem("分配人员");
+            var goToScore = AddItem("前往律表", GoToExposure);
+            menu.Items.Add(goToScore);
+            menu.Items.Add(CreateLightTableMenu(() => ListLightSelection(),
+                () => LightBatch(drawingGrid, listLightClicks, point => ListLightSelection(point), ListLightSelection())));
+            menu.Items.Add(new ToolStripSeparator());
+            var assign = new ToolStripMenuItem("分配人员") { DropDown = new ToolStripDropDownMenu { Renderer = new AquaMenu() } };
             menu.Items.Add(assign);
             Add(menu.Items, "标记完成", () => MarkComplete(true));
             Add(menu.Items, "取消完成", () => MarkComplete(false));
-            Add(menu.Items, "上一个曝光位置", () => ChangeUse(-1));
-            Add(menu.Items, "下一个曝光位置", () => ChangeUse(1));
             menu.Opening += delegate {
-                var entry = CurrentEntry();
-                menu.Items[0].Enabled = entry != null;
-                menu.Items[4].Visible = menu.Items[5].Visible = entry != null && entry.Starts.Count > 1;
+                goToScore.Enabled = CurrentEntry() != null;
                 PopulateAssignments(assign.DropDownItems);
             };
+            menu.Items.Add(new ToolStripSeparator());
             Add(menu.Items, "前往本层第一张画", () => LocateLayerFirst(true));
             drawingGrid.ContextMenuStrip = menu;
 
@@ -534,7 +597,7 @@ namespace AdvancedTimeSheet
         private DrawingEntry EntryAt(int row, int column)
         {
             if (row < 0 || column < 0 || column >= Current.Layers.Count || !inDrawingView) return null;
-            var entries = Catalog.Layers[column].Entries;
+            var entries = DisplayedEntries(column);
             return row < entries.Length ? entries[row] : null;
         }
 
@@ -548,7 +611,8 @@ namespace AdvancedTimeSheet
         {
             if (!inDrawingView) return;
             int cols = Current.Layers.Count;
-            int rows = Catalog.Layers.Max(layer => layer.Entries.Length);
+            UpdateDisplayedDrawings();
+            int rows = visibleDrawings.Max(entries => entries.Length);
             if (drawingGrid.ColumnCount != cols)
             {
                 drawingGrid.Columns.Clear();
@@ -558,7 +622,13 @@ namespace AdvancedTimeSheet
             }
             if (drawingGrid.RowCount != rows) drawingGrid.RowCount = rows;
             for (int col = 0; col < cols; col++)
-                drawingGrid.Columns[col].HeaderText = Current.Layers[col].Name + " · " + Catalog.Layers[col].Entries.Length + " 张";
+            {
+                drawingGrid.Columns[col].HeaderText = Current.Layers[col].Name + " · " + visibleDrawings[col].Length + " 张";
+                drawingGrid.Columns[col].Visible = !hiddenLayers.Contains(Current.Layers[col].Name);
+            }
+            var layerOrder = Enumerable.Range(0, cols).OrderByDescending(col => focusMode &&
+                focusOrder.Contains(Current.Layers[col].Name)).ToArray();
+            for (int i = 0; i < layerOrder.Length; i++) drawingGrid.Columns[layerOrder[i]].DisplayIndex = i;
             drawingGrid.Invalidate();
             drawingPage.UpdateViewport();
             RefreshDrawingSummary();
@@ -567,12 +637,165 @@ namespace AdvancedTimeSheet
 
         private void RefreshDrawingSummary()
         {
-            summaryPage.Visible = inDrawingView && summaryToggle.Checked;
-            if (!summaryPage.Visible) return;
-            summaryPage.BringToFront();
+            summarySurface.Visible = inDrawingView && summaryToggle.Checked;
+            if (!summarySurface.Visible) return;
+            summarySurface.BringToFront();
+            if (summarySheet == Current) return;
             drawingSummary.Rows.Clear();
-            foreach (var row in Catalog.CountRows(Current).Skip(1)) drawingSummary.Rows.Add(row);
+            summaryUnassigned.Rows.Clear();
+            foreach (var row in Catalog.CountRows(Current).Skip(1))
+            {
+                drawingSummary.Rows.Add(row.Take(row.Length - 1).ToArray());
+                summaryUnassigned.Rows.Add(row.Last());
+            }
             summaryPage.UpdateViewport();
+            RefreshPersonSummary();
+            summarySheet = Current;
+        }
+
+        private Control CreateSummarySurface()
+        {
+            var surface = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            surface.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            surface.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            surface.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            surface.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            var upper = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Pale };
+            summaryUnassigned = ReadOnlyTable("未分配");
+            summaryUnassigned.EnableHeadersVisualStyles = false;
+            summaryUnassigned.BorderStyle = BorderStyle.None;
+            summaryUnassigned.ScrollBars = ScrollBars.None;
+            summaryUnassigned.Dock = DockStyle.Top;
+            var unassignedRail = new Panel { Dock = DockStyle.Right, Width = 105, BackColor = Pale };
+            unassignedRail.Controls.Add(summaryUnassigned);
+            summaryUnassigned.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            EnableEmptyRows(summaryUnassigned);
+            upper.Controls.Add(summaryPage);
+            upper.Controls.Add(unassignedRail);
+            Action align = () => {
+                summaryUnassigned.Height = drawingSummary.Height;
+                summaryUnassigned.ColumnHeadersHeight = drawingSummary.ColumnHeadersHeight;
+                summaryUnassigned.RowTemplate.Height = drawingSummary.RowTemplate.Height;
+                foreach (DataGridViewRow row in summaryUnassigned.Rows) row.Height = drawingSummary.RowTemplate.Height;
+                int top = drawingSummary.FirstDisplayedScrollingRowIndex;
+                if (top >= 0 && top < summaryUnassigned.RowCount &&
+                    summaryUnassigned.FirstDisplayedScrollingRowIndex != top) summaryUnassigned.FirstDisplayedScrollingRowIndex = top;
+            };
+            drawingSummary.SizeChanged += (_, __) => align();
+            drawingSummary.ColumnHeadersHeightChanged += (_, __) => align();
+            drawingSummary.Scroll += (_, __) => align();
+            summaryUnassigned.RowsAdded += (_, __) => align();
+            surface.Controls.Add(upper, 0, 0);
+            surface.Controls.Add(new Label { Text = "人员分工", AutoSize = true, Margin = new Padding(9, 5, 0, 4), ForeColor = Ink }, 0, 1);
+            var bottom = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Pale };
+            personLayers = ReadOnlyTable();
+            personTotals = ReadOnlyTable("合计", "已完成", "未完成");
+            foreach (var table in new[] { personLayers, personTotals })
+            {
+                table.BorderStyle = BorderStyle.None;
+                table.CellBorderStyle = DataGridViewCellBorderStyle.Single;
+                table.EnableHeadersVisualStyles = false;
+                table.ColumnHeadersDefaultCellStyle.BackColor = Pale;
+                table.ColumnHeadersDefaultCellStyle.SelectionBackColor = Pale;
+                table.ColumnHeadersDefaultCellStyle.SelectionForeColor = Ink;
+                table.DefaultCellStyle.SelectionBackColor = Color.FromArgb(237, 245, 250);
+                table.DefaultCellStyle.SelectionForeColor = Ink;
+                table.ColumnHeadersHeight = drawingSummary.ColumnHeadersHeight;
+                foreach (DataGridViewColumn column in table.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
+                EnableEmptyRows(table);
+            }
+            personLayers.CellPainting += (sender, e) => {
+                if (e.RowIndex < 0 || e.ColumnIndex != 0 || !(personLayers[0, e.RowIndex].Tag is Color)) return;
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+                using (var brush = new SolidBrush((Color)personLayers[0, e.RowIndex].Tag))
+                    e.Graphics.FillEllipse(brush, e.CellBounds.Left + 6, e.CellBounds.Top + (e.CellBounds.Height - 7) / 2, 7, 7);
+                e.Handled = true;
+            };
+            personLayers.CellDoubleClick += (_, e) => {
+                if (e.RowIndex < 0 || e.ColumnIndex != 0 || e.RowIndex >= Current.People.Count) return;
+                LocatePerson(Current.People[e.RowIndex].Id);
+            };
+            personTotals.ScrollBars = ScrollBars.None;
+            personTotals.Dock = DockStyle.Top;
+            var totalsRail = new Panel { Dock = DockStyle.Right, Width = 190, BackColor = Pale };
+            totalsRail.Controls.Add(personTotals);
+            personPage = new ScrollableGridPage(personLayers);
+            bottom.Controls.Add(personPage);
+            bottom.Controls.Add(totalsRail);
+            personLayers.SizeChanged += delegate { personTotals.Height = personLayers.Height; };
+            personLayers.Scroll += delegate {
+                int row = personLayers.FirstDisplayedScrollingRowIndex;
+                if (row >= 0 && row < personTotals.RowCount) personTotals.FirstDisplayedScrollingRowIndex = row;
+            };
+            surface.Controls.Add(bottom, 0, 2);
+            return surface;
+        }
+
+        private void RefreshPersonSummary()
+        {
+            personLayers.Rows.Clear();
+            personTotals.Rows.Clear();
+            personLayers.Columns.Clear();
+            personLayers.Columns.Add(new DataGridViewTextBoxColumn {
+                HeaderText = "人员", Width = 110, Frozen = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+            foreach (var layer in Current.Layers)
+                personLayers.Columns.Add(new DataGridViewTextBoxColumn {
+                    HeaderText = layer.Name, MinimumWidth = 110, SortMode = DataGridViewColumnSortMode.NotSortable
+                });
+            var assignmentsByLayer = Current.Layers.Select((layer, index) =>
+                Catalog.Layers[index].Entries.Select(entry => layer.Drawings[entry.Id])
+                    .ToLookup(drawing => drawing.Assignee ?? "")).ToArray();
+            foreach (var person in Current.People.Concat(new Person[] { null }))
+            {
+                string id = person == null ? null : person.Id;
+                var cells = new[] { person == null ? "未分配" : person.Name }.ToList();
+                int total = 0, done = 0;
+                foreach (var assignments in assignmentsByLayer)
+                {
+                    var drawings = assignments[id ?? ""];
+                    cells.Add(FormatAssignmentRanges(drawings.Select(drawing => drawing.Label)));
+                    total += drawings.Count();
+                    done += drawings.Count(drawing => drawing.Complete);
+                }
+                int row = personLayers.Rows.Add(cells.ToArray());
+                if (person != null)
+                {
+                    personLayers[0, row].Tag = ColorTranslator.FromHtml(person.Color);
+                    personLayers[0, row].Style.Padding = new Padding(14, 0, 0, 0);
+                }
+                for (int col = 1; col < cells.Count; col++)
+                {
+                    var layer = Current.Layers[col - 1];
+                    var entries = Catalog.Layers[col - 1].Entries.Where(entry => layer.Drawings[entry.Id].Assignee == id).ToArray();
+                    int keys = entries.Count(entry => entry.Role == DrawingRole.Key);
+                    int mids = entries.Count(entry => entry.Role == DrawingRole.Inbetween);
+                    int other = entries.Length - keys - mids;
+                    personLayers[col, row].ToolTipText = cells[col] + "\r\n原画 " + keys + " 张 · 中割 " + mids +
+                        " 张 · 共 " + entries.Length + " 张" + (other == 0 ? "" : " · 未分类 " + other + " 张");
+                }
+                personTotals.Rows.Add(total, done, total - done);
+            }
+            personPage.UpdateViewport();
+        }
+
+        internal static string FormatAssignmentRanges(IEnumerable<string> labels)
+        {
+            var parts = new List<string>();
+            int first = 0, last = 0;
+            foreach (string label in labels)
+            {
+                int number;
+                bool plain = int.TryParse(label, NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
+                    number > 0 && Symbols.Number(number) == label;
+                if (plain && first > 0 && (long)number == (long)last + 1) { last = number; continue; }
+                if (first > 0) parts.Add(first == last ? Symbols.Number(first) : first + "–" + last);
+                first = last = plain ? number : 0;
+                if (!plain) parts.Add(label);
+            }
+            if (first > 0) parts.Add(first == last ? Symbols.Number(first) : first + "–" + last);
+            return parts.Count == 0 ? "—" : string.Join("、", parts);
         }
 
         private void SwitchDrawingView(bool drawing, bool focusFromFrame = true)
@@ -583,12 +806,11 @@ namespace AdvancedTimeSheet
             inDrawingView = drawing;
             drawingTab.Checked = drawing;
             timelineTab.Checked = !drawing;
-            convertButton.Enabled = !drawing;
+            convertButton.Enabled = !drawing && !viewOnly;
             timelineSurface.Visible = !drawing;
             drawingPage.Visible = drawing;
             fillStrip.Visible = !drawing;
             if (drawing) { navigation = null; locationDismissed = false; }
-            UpdateLocation();
             if (drawing)
             {
                 RefreshDrawingGrid();
@@ -601,6 +823,7 @@ namespace AdvancedTimeSheet
                 grid.Focus();
                 UpdateFillAnchor();
             }
+            UpdateLocation();
         }
 
         private void LocateDrawing(bool requireMatch)
@@ -618,7 +841,7 @@ namespace AdvancedTimeSheet
                 return;
             }
             SwitchDrawingView(true, false);
-            drawingGrid.CurrentCell = drawingGrid[layerIndex, row];
+            if (!SelectListDrawing(layerIndex, id)) { hint.Text = "当前筛选下未显示该画张"; return; }
             var entry = CurrentEntry();
             locationIndex = Math.Max(0, entry.Starts.FindLastIndex(frame => frame <= cell.RowIndex));
             UpdateLocation();
@@ -659,7 +882,7 @@ namespace AdvancedTimeSheet
             if (first == null) { hint.Text = "本层暂无动画画张"; return; }
             if (inList)
             {
-                drawingGrid.CurrentCell = drawingGrid[index, Catalog.Layers[index].RowById[first.Id]];
+                if (!SelectListDrawing(index, first.Id)) hint.Text = "当前筛选下未显示该画张";
                 locationIndex = 0;
                 UpdateLocation();
             }

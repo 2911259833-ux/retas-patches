@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Security.Cryptography;
+using System.Threading;
 
 namespace AdvancedTimeSheet
 {
@@ -82,9 +84,58 @@ namespace AdvancedTimeSheet
 
         public static Sheet Load(string path)
         {
-            var sheet = Decode<Sheet>(File.ReadAllBytes(path));
+            string revision;
+            return LoadProject(path, out revision);
+        }
+
+        public static Sheet LoadProject(string path, out string revision)
+        {
+            var bytes = File.ReadAllBytes(path);
+            var sheet = Decode<Sheet>(bytes);
             Validate(sheet);
+            revision = Fingerprint(bytes);
+            if (string.IsNullOrEmpty(sheet.ProjectId))
+            {
+                sheet.LegacyIdentity = true;
+                sheet.ProjectId = revision.Substring(0, 32).ToLowerInvariant();
+            }
             return sheet;
+        }
+
+        private static string Fingerprint(byte[] bytes)
+        {
+            using (var hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "");
+        }
+
+        public static string ProjectRevision(string path)
+        {
+            try { return Fingerprint(File.ReadAllBytes(path)); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
+
+        public static string SaveProject(string path, Sheet sheet, string expected)
+        {
+            Validate(sheet);
+            path = Path.GetFullPath(path);
+            string key = Fingerprint(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
+            using (var mutex = new Mutex(false, "Local\\RETAS.ATS." + key))
+            {
+                bool held = false;
+                try
+                {
+                    try { held = mutex.WaitOne(3000); }
+                    catch (AbandonedMutexException) { held = true; }
+                    if (!held || ProjectRevision(path) != expected)
+                        throw new IOException("工程已由其他窗口保存、移动或删除。请另存为，或重新打开后再编辑。");
+                    byte[] bytes = Encode(sheet);
+                    string revision = Fingerprint(bytes);
+                    if (revision != expected) Save(path, bytes);
+                    return revision;
+                }
+                finally { if (held) mutex.ReleaseMutex(); }
+            }
         }
 
         public static void Validate(Sheet sheet)
@@ -95,6 +146,8 @@ namespace AdvancedTimeSheet
                 sheet.People == null)
                 throw new InvalidDataException("项目版本或镜头设置无效。");
             var people = new HashSet<string>();
+            if (sheet.RetiredDrawings == null) sheet.RetiredDrawings = new List<RetiredDrawing>();
+            if (sheet.MergeReceipts == null) sheet.MergeReceipts = new List<MergeReceipt>();
             foreach (var person in sheet.People)
                 if (person == null || string.IsNullOrWhiteSpace(person.Id) || !people.Add(person.Id) ||
                     string.IsNullOrWhiteSpace(person.Name) || person.Color == null ||
@@ -140,6 +193,22 @@ namespace AdvancedTimeSheet
                     if (Symbols.IsDrawing(cell.Value) && !layer.DrawingAt.ContainsKey(cell.Key))
                         throw new InvalidDataException("动画编号缺少画张引用。");
             }
+            var archivedIds = new HashSet<string>();
+            foreach (var item in sheet.RetiredDrawings)
+            {
+                var draw = item?.Drawing;
+                if (string.IsNullOrWhiteSpace(item?.Layer) || draw == null || string.IsNullOrEmpty(draw.Id) ||
+                    !archivedIds.Add(draw.Id) || draw.Label == null || !Symbols.IsDrawing(draw.Label) ||
+                    draw.Assignee != null && !people.Contains(draw.Assignee))
+                    throw new InvalidDataException("待确认的制作记录无效。");
+            }
+            var receiptIds = new HashSet<string>();
+            foreach (var receipt in sheet.MergeReceipts)
+                if (receipt == null || string.IsNullOrEmpty(receipt.Id) || !receiptIds.Add(receipt.Id) ||
+                    receipt.Layers == null || receipt.Rows == null ||
+                    receipt.Rows.Any(row => row == null || row.Assigned == null || row.Complete == null ||
+                        row.NewlyComplete < 0 || row.NewlyComplete > row.Complete.Count))
+                    throw new InvalidDataException("合并记录无效。");
             if (sheet.Native != null)
             {
                 NativeBridge.ValidateSnapshot(sheet.Native);

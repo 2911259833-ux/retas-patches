@@ -15,15 +15,31 @@ namespace AdvancedTimeSheet
         private bool looping, lastAnimation, layingOut;
         private readonly SheetScroll keysScroll = new SheetScroll(), animationScroll = new SheetScroll();
         private readonly SheetScroll frameScroll = new SheetScroll(true);
-        private readonly TableLayoutPanel timelineSurface = new TableLayoutPanel();
+        private readonly Panel timelineSurface = new Panel();
         private bool syncingFrames;
         private int wheelRemainder;
         private readonly TableLayoutPanel bankBars = new TableLayoutPanel();
         private readonly ToolTip toolTips = new ToolTip();
         private FlowLayoutPanel navigationBar;
+        private ToolStripButton sidebarToggle, notesButton;
+        private Control notePane;
 
         [DllImport("user32.dll")] private static extern bool ReleaseCapture();
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+        private void ApplyWindowFrameTheme()
+        {
+            if (!IsHandleCreated) return;
+            var color = AquaTheme.For(this).Metal[0];
+            int darkFrame = dark ? 1 : 0, border = ColorTranslator.ToWin32(color);
+            try
+            {
+                if (DwmSetWindowAttribute(Handle, 20, ref darkFrame, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(Handle, 19, ref darkFrame, sizeof(int));
+                DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
 
         internal static void PaintMetal(object sender, PaintEventArgs e)
         {
@@ -34,60 +50,85 @@ namespace AdvancedTimeSheet
             // by position without asking WinForms to paint the parent into a child.
             int offset = 0;
             Control root = surface;
-            while (root.Parent != null && (root.Tag as string) != "metal")
+            while (root.Parent != null && (root.Tag as string) != "metal" && (root.Tag as string) != "caption")
             {
                 offset += root.Top;
                 root = root.Parent;
             }
-            if ((root.Tag as string) != "metal")
+            var theme = AquaTheme.For(surface);
+            if ((root.Tag as string) != "metal" && (root.Tag as string) != "caption")
             {
-                using (var fill = new SolidBrush(surface.BackColor.A == 255 ? surface.BackColor : Pale))
+                var background = root is AquaDialog ? root.BackColor :
+                    surface.BackColor.A == 255 ? surface.BackColor : theme.Toolbar;
+                using (var fill = new SolidBrush(background))
                     e.Graphics.FillRectangle(fill, bounds);
                 return;
             }
-            var ramp = new Rectangle(0, -offset, Math.Max(1,bounds.Width), Math.Max(1,root.ClientSize.Height));
-            using (var fill = new LinearGradientBrush(ramp, Color.FromArgb(246,249,252),
-                Color.FromArgb(214,223,231),90f))
+            // Use the same vertical axis in every buffer regardless of control width.
+            using (var fill = new LinearGradientBrush(new Point(0, -offset),
+                new Point(0, Math.Max(1, root.ClientSize.Height) - offset), theme.Metal[0], theme.Metal[2]))
             {
                 fill.InterpolationColors = new ColorBlend {
                     Positions = new[] { 0f, .43f, 1f },
-                    Colors = new[] { Color.FromArgb(250,252,254), Color.FromArgb(232,238,244), Color.FromArgb(214,223,231) }
+                    Colors = theme.Metal
                 };
                 e.Graphics.FillRectangle(fill,bounds);
             }
         }
 
-        private Control CreateCaption()
+        private Control CreateCaption(Form target = null)
         {
-            var strip = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = Color.FromArgb(212, 220, 228) };
-            strip.Tag = "metal";
-            strip.Paint += PaintMetal;
-            var title = new MetalLabel { BackColor = Pale, Dock = DockStyle.Fill, Text = Text, TextAlign = ContentAlignment.MiddleCenter };
+            target = target ?? this;
+            bool full = ReferenceEquals(target, this);
+            const int lightSize = 23, lightGap = 4, captionInset = 4;
+            int lightCount = full ? 3 : 1;
+            var strip = new MetalRail { Dock = DockStyle.Top, Height = lightSize + 2 * captionInset, Tag = "caption" };
+            var title = new MetalLabel { BackColor = Pale, Dock = DockStyle.Fill, Text = target.Text, TextAlign = ContentAlignment.MiddleCenter };
             strip.Controls.Add(title);
             title.MouseDown += (_, e) => {
                 if (e.Button == MouseButtons.Left && e.Clicks == 1) {
-                    ReleaseCapture(); SendMessage(Handle, 0xa1, (IntPtr)2, IntPtr.Zero);
+                    ReleaseCapture(); SendMessage(target.Handle, 0xa1, (IntPtr)2, IntPtr.Zero);
                 }
             };
-            title.DoubleClick += delegate { ToggleMaximize(); };
+            if (full) title.DoubleClick += delegate { ToggleMaximize(); };
+            var lightsGroup = new MetalRail { Location = new Point(10, captionInset),
+                Size = new Size(lightCount * lightSize + (lightCount - 1) * lightGap, lightSize),
+                Tag = "metal-part", AccessibleName = "窗口控制", TabStop = false };
+            strip.Controls.Add(lightsGroup);
+            lightsGroup.BringToFront();
             Color[] rims = { Color.FromArgb(201,58,43), Color.FromArgb(207,147,37), Color.FromArgb(67,161,47) };
             Color[] lights = { Color.FromArgb(255,138,128), Color.FromArgb(255,224,130), Color.FromArgb(185,246,165) };
             Color[] tints = { Color.FromArgb(236,76,60), Color.FromArgb(245,183,49), Color.FromArgb(86,201,63) };
             string[] labels = { "关闭", "最小化", "最大化或还原" };
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < lightCount; i++)
             {
                 int index = i;
-                var b = new MetalCaptionButton(rims[i],lights[i],tints[i]) {
-                    Location = new Point(8 + i * 23, 3), Size = new Size(21, 20), AccessibleName = labels[i]
+                var b = new MetalCaptionButton(i,rims[i],lights[i],tints[i]) {
+                    Location = new Point(i * (lightSize + lightGap), 0), Size = new Size(lightSize, lightSize), AccessibleName = labels[i]
                 };
                 b.Click += delegate {
-                    if (index == 0) Close();
+                    if (index == 0) target.Close();
                     else if (index == 1) WindowState = FormWindowState.Minimized;
                     else ToggleMaximize();
                 };
-                toolTips.SetToolTip(b, labels[i]); strip.Controls.Add(b); b.BringToFront();
+                lightsGroup.Controls.Add(b);
             }
-            FormClosed += delegate { toolTips.Dispose(); };
+            bool active = Form.ActiveForm == target;
+            Action refresh = () => {
+                if (lightsGroup.IsDisposed) return;
+                bool hot = lightsGroup.RectangleToScreen(lightsGroup.ClientRectangle).Contains(Cursor.Position);
+                foreach (MetalCaptionButton light in lightsGroup.Controls) light.SetWindowVisual(active, hot);
+            };
+            EventHandler hover = (_, __) => refresh();
+            lightsGroup.MouseEnter += hover;
+            lightsGroup.MouseLeave += hover;
+            foreach (MetalCaptionButton light in lightsGroup.Controls) { light.MouseEnter += hover; light.MouseLeave += hover; }
+            EventHandler activate = (_, __) => { active = true; refresh(); };
+            EventHandler deactivate = (_, __) => { active = false; refresh(); };
+            target.Activated += activate;
+            target.Deactivate += deactivate;
+            strip.Disposed += (_, __) => { target.Activated -= activate; target.Deactivate -= deactivate; };
+            if (full) FormClosed += delegate { toolTips.Dispose(); };
             return strip;
         }
 
@@ -116,41 +157,124 @@ namespace AdvancedTimeSheet
             item.AutoSize = false; item.Size = new Size(34,25);
         }
 
+        private readonly ScrollableNote shotNote = new ScrollableNote {
+            BackColor = Color.FromArgb(237,242,246), Tag = "shot-note-text",
+            AccessibleName = "镜头备注"
+        };
+        private bool updatingNote;
+
+        private void CommitNote()
+        {
+            if (updatingNote || shotNote.Text == (Current.Note ?? "")) return;
+            bool reuse = catalogSheet == Current;
+            bool reuseStats = summarySheet == Current;
+            history.Edit(next => next.Note = shotNote.Text);
+            if (reuse) catalogSheet = Current;
+            if (reuseStats) summarySheet = Current;
+            UpdateHeader(false);
+        }
+
+        private void RefreshNote()
+        {
+            if (shotNote.Text == (Current.Note ?? "")) return;
+            updatingNote = true;
+            try { shotNote.Text = Current.Note ?? ""; }
+            finally { updatingNote = false; }
+        }
+
         private Control CreateSidebar()
         {
+            notePane = shotNote.AttachScrollbar();
             navigationBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, AutoSize = true, Margin = Padding.Empty, BackColor = Color.FromArgb(237,242,246) };
+                WrapContents = false, Margin = Padding.Empty, Tag = "sidebar", BackColor = Color.FromArgb(237,242,246) };
             var rail = new ToolStrip { LayoutStyle = ToolStripLayoutStyle.VerticalStackWithOverflow,
-                GripStyle = ToolStripGripStyle.Hidden, Renderer = new AquaMenu(), AutoSize = true, BackColor = navigationBar.BackColor, Tag = "navigation", ImageScalingSize = new Size(16,16) };
-            var collapse = new ToolStripButton { AccessibleName = "切换侧栏", Image = IconImage("panel-left"),
+                GripStyle = ToolStripGripStyle.Hidden, Renderer = new AquaMenu(), AutoSize = true, Padding = Padding.Empty, BackColor = navigationBar.BackColor, Tag = "navigation", ImageScalingSize = new Size(18,18) };
+            var collapse = sidebarToggle = new ToolStripButton { Name = "sidebarToggle", AccessibleName = "切换侧栏",
+                Image = IconImage("panel-left"), ImageAlign = ContentAlignment.MiddleCenter,
+                AutoSize = false, Size = new Size(168, pencil.Height), Margin = new Padding(0, 3, 0, 3),
                 DisplayStyle = ToolStripItemDisplayStyle.Image, ToolTipText = "收起侧栏" };
+            pencil.SizeChanged += delegate { collapse.Height = pencil.Height; };
             bool compact = false;
+            int expandedWidth = 168;
             rail.Items.Add(collapse);
             drawingTab.Text = "清单";
             var pages = new[] {timelineTab, drawingTab, summaryToggle};
             string[] pageIcons = { "film", "list", "chart-no-axes-column" };
             for (int i = 0; i < pages.Length; i++) {
-                var tab = pages[i]; tab.Image = IconImage(pageIcons[i]); tab.ToolTipText = tab.Text;
+                var tab = pages[i]; tab.Image = IconImage(pageIcons[i]); tab.AccessibleName = tab.Text; tab.AutoToolTip = false;
+                tab.Font = Font;
                 tab.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
-                tab.AutoSize = false; tab.Size = new Size(112,31);
+                tab.AutoSize = false; tab.Size = new Size(168,31);
                 tab.TextImageRelation = TextImageRelation.ImageBeforeText;
                 tab.TextAlign = ContentAlignment.MiddleLeft;
-                tab.BackColor = tab.Checked ? Color.FromArgb(220,231,239) : navigationBar.BackColor;
-                tab.CheckedChanged += delegate {
-                    tab.BackColor = tab.Checked ? Color.FromArgb(220,231,239) : navigationBar.BackColor;
-                };
                 tab.Padding = new Padding(8,0,6,0);
                 rail.Items.Add(tab);
             }
+            rail.Items.Add(new ToolStripSeparator());
+            var notes = notesButton = new ToolStripButton("备注", IconImage("square-pen")) {
+                AutoSize = false, AutoToolTip = false, Size = new Size(168,31), TextAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                Padding = new Padding(8,0,6,0), AccessibleName = "镜头备注"
+            };
+            rail.Items.Add(notes);
+            navigationBar.SizeChanged += delegate {
+                if (navigationBar.ClientSize.Width <= 0) return;
+                int width = compact ? Math.Max(1, navigationBar.ClientSize.Width - 4) : navigationBar.ClientSize.Width;
+                foreach (var item in pages.Concat(new[] { notes, collapse })) item.Width = width;
+                int visualSize = (int)Math.Round(18 * pencil.Height / (float)AquaMetrics.ControlHeight);
+                rail.ImageScalingSize = new Size(visualSize, visualSize);
+                foreach (var tab in pages) tab.Height = Math.Max(pencil.Height, tab.Font.Height + 8);
+            };
+            notes.Click += delegate {
+                notes.Checked = !notes.Checked;
+                notePane.Visible = notes.Checked && !compact;
+                if (shotNote.Visible) shotNote.Focus();
+            };
+            shotNote.Leave += delegate { RunAction(CommitNote); };
+            shotNote.TextChanged += delegate { if (!updatingNote) ScheduleAutosave(); };
             collapse.Click += delegate {
+                var listViewport = DrawingViewport.Read(drawingGrid);
+                var summaryViewport = DrawingViewport.Read(drawingSummary);
+                var peopleViewport = DrawingViewport.Read(personLayers);
+                int keyOffset = keysScroll.Value, animationOffset = animationScroll.Value;
+                int timingRow = grid.FirstDisplayedScrollingRowIndex;
+                if (!compact) expandedWidth = navigationBar.Width;
                 compact = !compact;
+                int compactWidth = Math.Max(34, expandedWidth * 39 / 168);
+                collapse.Width = compact ? compactWidth - 4 : expandedWidth;
                 collapse.Checked = compact; collapse.ToolTipText = compact ? "展开侧栏" : "收起侧栏";
-                foreach(var tab in pages) { tab.Width = compact ? 34 : 112;
+                foreach(var tab in pages.Concat(new[] {notes})) { tab.Width = collapse.Width;
                     tab.DisplayStyle = compact ? ToolStripItemDisplayStyle.Image : ToolStripItemDisplayStyle.ImageAndText; }
+                notes.Visible = !compact;
+                notePane.Visible = notes.Checked && !compact;
+                navigationBar.Width = compact ? compactWidth : expandedWidth;
                 navigationBar.PerformLayout();
+                BeginInvoke(new Action(() => {
+                    listViewport.Restore(drawingGrid);
+                    summaryViewport.Restore(drawingSummary);
+                    peopleViewport.Restore(personLayers);
+                    keysScroll.Value = keyOffset;
+                    animationScroll.Value = animationOffset;
+                    if (timingRow >= 0 && timingRow < grid.RowCount) grid.FirstDisplayedScrollingRowIndex = timingRow;
+                    UpdateFrameScroll();
+                }));
             };
             navigationBar.Controls.Add(rail);
+            navigationBar.Controls.Add(notePane);
+            EventHandler sizeNote = (_, __) => {
+                notePane.Height = Math.Max(76, navigationBar.ClientSize.Height - rail.Height - 16);
+            };
+            navigationBar.SizeChanged += sizeNote;
+            rail.SizeChanged += sizeNote;
+            notePane.Hide();
             return navigationBar;
+        }
+
+        private void InitializeNotePanel(string note)
+        {
+            notesButton.Checked = !string.IsNullOrWhiteSpace(note);
+            if (notesButton.Checked && sidebarToggle.Checked) sidebarToggle.PerformClick();
+            notePane.Visible = notesButton.Checked && !sidebarToggle.Checked;
         }
 
         private void ShowPage(bool drawing, bool summary)
@@ -185,19 +309,23 @@ namespace AdvancedTimeSheet
         {
             timelineSurface.Dock = DockStyle.Fill;
             timelineSurface.Margin = Padding.Empty;
+            timelineSurface.Tag = "scroll";
             timelineSurface.BackColor = Color.FromArgb(234,240,245);
-            timelineSurface.ColumnCount = 2; timelineSurface.RowCount = 2;
-            timelineSurface.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            timelineSurface.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,16));
-            timelineSurface.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            timelineSurface.RowStyles.Add(new RowStyle(SizeType.Absolute,17));
-            timelineSurface.Controls.Add(grid,0,0);
             grid.Dock = DockStyle.Fill;
             frameScroll.AccessibleName = "摄影表帧";
             frameScroll.Margin = Padding.Empty;
-            frameScroll.Dock = DockStyle.Fill;
-            timelineSurface.Controls.Add(frameScroll,1,0);
-            timelineSurface.Controls.Add(CreateBankScrolls(),0,1);
+            frameScroll.Dock = DockStyle.Right;
+            frameScroll.Width = 16;
+            var scrollRail = new Panel { Dock = DockStyle.Bottom, Height = 17, Tag = "scroll" };
+            var corner = new Panel { Dock = DockStyle.Right, Width = frameScroll.Width, Tag = "scroll" };
+            frameScroll.SizeChanged += delegate {
+                if (corner.Width != frameScroll.Width) corner.Width = frameScroll.Width;
+            };
+            scrollRail.Controls.Add(CreateBankScrolls());
+            scrollRail.Controls.Add(corner);
+            timelineSurface.Controls.Add(grid);
+            timelineSurface.Controls.Add(frameScroll);
+            timelineSurface.Controls.Add(scrollRail);
             return timelineSurface;
         }
 
@@ -235,6 +363,7 @@ namespace AdvancedTimeSheet
         private Control CreateBankScrolls()
         {
             bankBars.Dock = DockStyle.Fill;
+            bankBars.Tag = "scroll";
             bankBars.BackColor = Color.FromArgb(234,240,245);
             bankBars.Margin = Padding.Empty; bankBars.ColumnCount = 2; bankBars.RowCount = 1;
             bankBars.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
@@ -247,6 +376,28 @@ namespace AdvancedTimeSheet
             return bankBars;
         }
 
+        private sealed class DrawingViewport
+        {
+            private int row, offset;
+            internal static DrawingViewport Read(DataGridView table)
+            {
+                return new DrawingViewport { row = table.FirstDisplayedScrollingRowIndex,
+                    offset = table.HorizontalScrollingOffset };
+            }
+            internal void Restore(DataGridView table)
+            {
+                if (!table.Visible) return;
+                if (row >= 0 && row < table.RowCount) table.FirstDisplayedScrollingRowIndex = row;
+                int maximum = Math.Max(0, table.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) - table.ClientSize.Width);
+                table.HorizontalScrollingOffset = Math.Min(offset, maximum);
+            }
+        }
+
+        private int[] VisibleLayers()
+        {
+            return Enumerable.Range(0, Current.Layers.Count).Where(index => !hiddenLayers.Contains(Current.Layers[index].Name)).ToArray();
+        }
+
         private void LayoutBanks()
         {
             int n = Current.Layers.Count;
@@ -254,20 +405,23 @@ namespace AdvancedTimeSheet
             layingOut = true;
             try {
                 int width = Math.Max(2, grid.ClientSize.Width - grid.RowHeadersWidth);
-                int count = Math.Min(n, Math.Max(1, width / 2 / 63));
+                int[] layers = VisibleLayers();
+                int count = Math.Min(layers.Length, Math.Max(1, width / 2 / Math.Max(45, 63 * zoom / 100)));
+                if (count == 0) return;
                 bankBars.Padding = new Padding(grid.RowHeadersWidth,0,0,0);
                 foreach (var bar in new[] {keysScroll, animationScroll}) {
-                    bar.SetRange(n,count);
+                    bar.SetRange(layers.Length,count);
                     int offset = bar == keysScroll ? 0 : n;
-                    for (int i = bar.Value; i < bar.Value + count; i++) {
-                        var col = grid.Columns[offset+i]; col.Visible = true;
-                        col.Width = width/(2*count) + (i == bar.Value + count - 1 ? width/2 % count : 0);
+                    int[] shown = layers.Skip(bar.Value).Take(count).ToArray();
+                    for (int i = 0; i < shown.Length; i++) {
+                        var col = grid.Columns[offset + shown[i]]; col.Visible = true;
+                        col.Width = width / (2 * count) + (i == shown.Length - 1 ? width / 2 % count : 0);
                     }
                     var cell = grid.CurrentCell;
-                    if (cell != null && cell.ColumnIndex / n == offset/n &&
-                        (cell.ColumnIndex-offset < bar.Value || cell.ColumnIndex-offset >= bar.Value+count))
-                        grid.CurrentCell = grid[offset+bar.Value, cell.RowIndex];
-                    for(int i=0;i<n;i++) if(i<bar.Value || i>=bar.Value+count) grid.Columns[offset+i].Visible=false;
+                    if (cell != null && cell.ColumnIndex / n == offset / n && !shown.Contains(cell.ColumnIndex - offset))
+                        grid.CurrentCell = grid[offset + shown[0], cell.RowIndex];
+                    var displayed = new HashSet<int>(shown);
+                    for (int i = 0; i < n; i++) if (!displayed.Contains(i)) grid.Columns[offset + i].Visible = false;
                 }
             } finally { layingOut=false; }
             grid.Invalidate();
@@ -279,25 +433,32 @@ namespace AdvancedTimeSheet
             int column = e.ColumnIndex;
             int n = Current.Layers.Count;
             var bar = column < n ? keysScroll : animationScroll;
-            int start = bar.Value + (column < n ? 0 : n);
-            int end = Math.Min(grid.ColumnCount-1, start + bar.LargeChange-1);
-            if (start >= grid.ColumnCount || column < start || column > end) return;
+            int[] layers = VisibleLayers().Skip(bar.Value).Take(bar.LargeChange).ToArray();
+            if (layers.Length == 0) return;
+            int start = layers[0] + (column < n ? 0 : n);
+            int end = layers[layers.Length - 1] + (column < n ? 0 : n);
+            if (column < start || column > end) return;
             var first = grid.GetCellDisplayRectangle(start,-1,false);
             var last = grid.GetCellDisplayRectangle(end,-1,false);
             var group = new Rectangle(first.Left,bounds.Top,last.Right-first.Left,bounds.Height/2);
             var lower = new Rectangle(bounds.Left,group.Bottom,bounds.Width,bounds.Height-group.Height);
             var state = e.Graphics.Save();
             e.Graphics.SetClip(bounds, CombineMode.Intersect);
-            using (var bg = new LinearGradientBrush(bounds, Color.FromArgb(249,250,251), Pale,90f))
+            var theme = AquaTheme.For(this);
+            using (var bg = new LinearGradientBrush(bounds, theme.IsDark ? theme.Caption : Color.FromArgb(249,250,251),
+                theme.Header, 90f))
                 e.Graphics.FillRectangle(bg,bounds);
             using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            using (var ink = new SolidBrush(Ink)) {
-                e.Graphics.DrawString(column < n ? "原画" : "动画",Font,ink,group,format);
-                e.Graphics.DrawString(Current.Layers[LayerIndex(column)].Name,Font,ink,lower,format);
+            using (var ink = new SolidBrush(theme.Text)) {
+                e.Graphics.DrawString(column < n ? "原画" : "动画",timingFont ?? Font,ink,group,format);
+                e.Graphics.DrawString(Current.Layers[LayerIndex(column)].Name,timingFont ?? Font,ink,lower,format);
             }
-            e.Graphics.DrawLine(Pens.Silver,bounds.Left,group.Bottom,bounds.Right,group.Bottom);
-            e.Graphics.DrawLine(Pens.Silver,bounds.Left,bounds.Bottom-1,bounds.Right,bounds.Bottom-1);
-            e.Graphics.DrawLine(Pens.Silver,bounds.Right-1,column == end ? bounds.Top : group.Bottom,bounds.Right-1,bounds.Bottom);
+            using (var line = new Pen(theme.Grid))
+            {
+                e.Graphics.DrawLine(line,bounds.Left,group.Bottom,bounds.Right,group.Bottom);
+                e.Graphics.DrawLine(line,bounds.Left,bounds.Bottom-1,bounds.Right,bounds.Bottom-1);
+                e.Graphics.DrawLine(line,bounds.Right-1,column == end ? bounds.Top : group.Bottom,bounds.Right-1,bounds.Bottom);
+            }
             e.Graphics.Restore(state);
             e.Handled=true;
         }
@@ -306,7 +467,11 @@ namespace AdvancedTimeSheet
         {
             var bar = IsDouga(column) ? animationScroll : keysScroll;
             if (!grid.Columns[column].Visible)
-                bar.Value = Math.Min(LayerIndex(column), bar.Last);
+            {
+                if (hiddenLayers.Remove(Current.Layers[LayerIndex(column)].Name)) LayoutBanks();
+                int position = Array.IndexOf(VisibleLayers(), LayerIndex(column));
+                if (position >= 0) bar.Value = Math.Min(position, bar.Last);
+            }
             grid.CurrentCell = grid[column, frame];
         }
 

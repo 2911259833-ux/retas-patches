@@ -45,6 +45,8 @@ namespace AdvancedTimeSheet
     public sealed class Layer
     {
         public string Name;
+        public bool PendingNativeInsert;
+        public bool CreateNativeFolders;
         public SortedDictionary<int, string> Genga = new SortedDictionary<int, string>();
         public SortedDictionary<int, string> Douga = new SortedDictionary<int, string>();
         public Dictionary<int, string> DrawingAt = new Dictionary<int, string>();
@@ -73,7 +75,7 @@ namespace AdvancedTimeSheet
         {
             string text;
             return (douga ? Douga : Genga).TryGetValue(frame, out text)
-                ? (douga ? text : Symbols.GengaText(text)) : "";
+                ? (douga ? Symbols.ClearText(text) : Symbols.GengaText(text)) : "";
         }
 
         public Drawing DrawingAtFrame(int frame)
@@ -172,7 +174,7 @@ namespace AdvancedTimeSheet
 
         public void Set(int frame, bool douga, string text, Drawing known = null)
         {
-            if (!douga) text = Symbols.GengaText(text);
+            text = douga ? Symbols.ClearText(text) : Symbols.GengaText(text);
             var column = douga ? Douga : Genga;
             if (known == null && Cell(frame, douga) == text) return;
             if (text.Length == 0) column.Remove(frame);
@@ -204,7 +206,8 @@ namespace AdvancedTimeSheet
         public Layer Copy()
         {
             return new Layer {
-                Name = Name, Genga = new SortedDictionary<int, string>(Genga),
+                Name = Name, PendingNativeInsert = PendingNativeInsert, CreateNativeFolders = CreateNativeFolders,
+                Genga = new SortedDictionary<int, string>(Genga),
                 Douga = new SortedDictionary<int, string>(Douga),
                 DrawingAt = new Dictionary<int, string>(DrawingAt),
                 Drawings = Drawings.ToDictionary(x => x.Key, x => x.Value.Copy()),
@@ -227,15 +230,27 @@ namespace AdvancedTimeSheet
         public const int MaxLayers = 32;
         public int Version = 1;
         public string Name = "未命名镜头";
+        internal bool LegacyIdentity;
+        public string ProjectId;
+        public string Author;
+        public string NativeRelativePath;
+        public bool UseExternalNativePath;
+        public bool PendingNativeImport;
+        public string Note;
         public int Frames = 144;
         public int Fps = 24;
         public List<Layer> Layers = new List<Layer>();
         public List<Person> People = new List<Person>();
         public NativeSnapshot Native;
-        public static Sheet New()
+        public NativeSnapshot DetachedNative;
+        public List<RetiredDrawing> RetiredDrawings = new List<RetiredDrawing>();
+        public List<MergeReceipt> MergeReceipts = new List<MergeReceipt>();
+        public static Sheet New(string name = "未命名镜头", int frames = 144, int fps = 24, int layers = 1, string author = null)
         {
-            var sheet = new Sheet();
-            sheet.Layers.Add(new Layer { Name = "A" });
+            var sheet = new Sheet { ProjectId = Guid.NewGuid().ToString("N"), Name = name, Frames = frames, Fps = fps, Author = author };
+            for (int i = 0; i < layers; i++)
+                sheet.Layers.Add(new Layer { Name = i < 26 ? ((char)('A' + i)).ToString() : "A" + (char)('A' + i - 26) });
+            Storage.Validate(sheet);
             return sheet;
         }
         public Sheet Copy()
@@ -243,6 +258,9 @@ namespace AdvancedTimeSheet
             var copy = (Sheet)MemberwiseClone();
             copy.Layers = Layers.Select(layer => layer.Copy()).ToList();
             copy.People = People.Select(p => new Person { Id = p.Id, Name = p.Name, Color = p.Color }).ToList();
+            copy.RetiredDrawings = RetiredDrawings.Select(item =>
+                new RetiredDrawing { Layer = item.Layer, Drawing = item.Drawing.Copy() }).ToList();
+            copy.MergeReceipts = new List<MergeReceipt>(MergeReceipts);
             return copy;
         }
         internal Sheet CopyLayer(int index)
@@ -257,6 +275,8 @@ namespace AdvancedTimeSheet
             People.RemoveAll(person => person.Id == id);
             foreach (var drawing in Layers.SelectMany(layer => layer.Drawings.Values))
                 if (drawing.Assignee == id) drawing.Assignee = null;
+            foreach (var item in RetiredDrawings)
+                if (item.Drawing.Assignee == id) item.Drawing.Assignee = null;
         }
     }
 
@@ -267,15 +287,31 @@ namespace AdvancedTimeSheet
             RegexOptions.CultureInvariant);
         public static string Normalize(string text)
         {
-            return text.Trim().Replace('’', '\'').Replace('‘', '\'').Replace('′', '\'').Replace('＇', '\'');
+            text = text.Trim().Trim('\ufeff', '\u200b').Trim().Replace('’', '\'').Replace('‘', '\'').Replace('′', '\'').Replace('＇', '\'');
+            char[] normalized = null;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (!(c >= '０' && c <= '９') && !(c >= 'Ａ' && c <= 'Ｚ') &&
+                    !(c >= 'ａ' && c <= 'ｚ') && c != '．' && c != '／' && c != '＼' && c != '｜') continue;
+                if (normalized == null) normalized = text.ToCharArray();
+                normalized[i] = (char)(c - 0xfee0);
+            }
+            return normalized == null ? text : new string(normalized);
         }
         private static readonly char[] RedrawSuffix = { '\'' };
         public static string ReferenceSource(string name) { return Normalize(name).TrimEnd(RedrawSuffix); }
         public static bool IsDrawing(string text) { return Label.IsMatch(Normalize(text)); }
-        public static bool IsInbetween(string text) { return text == "○" || text == "/" || text == "\\"; }
-        public static string GengaText(string text) { return IsInbetween(text.Trim()) ? "○" : text; }
+        public static bool IsInbetween(string text) { return text == "●" || text == "-" || text == "○" || text == "/" || text == "\\"; }
+        public static string ClearText(string text) { return text.Trim() == "*" ? "×" : text; }
+        public static string GengaText(string text)
+        {
+            string symbol = Normalize(text);
+            if (symbol == "-" || symbol == "●") return "●";
+            return IsInbetween(symbol) ? "○" : ClearText(text);
+        }
         public static bool IsHold(string text) { return text == "|"; }
-        public static bool IsClear(string text) { return text == "×"; }
+        public static bool IsClear(string text) { return text == "×" || text == "*"; }
         public static string Number(int number) { return number.ToString(CultureInfo.InvariantCulture); }
     }
 

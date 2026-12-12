@@ -53,8 +53,57 @@ namespace AdvancedTimeSheet
             });
         }
 
+        private static void LegacyMerge(string directory)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "ats-legacy-" + Guid.NewGuid() + ".ats.json");
+            string original = Path.Combine(directory, "legacy-base.ats.json");
+            string firstPath = Path.Combine(directory, "legacy-worker-0.ats.json");
+            string secondPath = Path.Combine(directory, "legacy-worker-1.ats.json");
+            byte[] unchanged = File.ReadAllBytes(firstPath);
+            var timer = Stopwatch.StartNew();
+            try
+            {
+                var project = Storage.Load(original);
+                var first = Storage.Load(firstPath);
+                var second = Storage.Load(secondPath);
+                Check(project.LegacyIdentity && first.LegacyIdentity && first.ProjectId != second.ProjectId);
+                project.Author = "新版制表人";
+                Storage.SaveProject(path, project, null);
+                project = Storage.Load(path);
+                Check(!project.LegacyIdentity);
+                var merged = new ProjectMerge(false).Apply(project, first);
+                var next = new ProjectMerge(true);
+                merged = next.Apply(merged, second);
+                Check(next.Conflicts.Any(value => value.Contains("已完成记录保留")));
+                byte[] once = Storage.Encode(merged);
+                merged = new ProjectMerge(true).Apply(merged, second);
+                Check(Storage.Encode(merged).SequenceEqual(once));
+                Check(merged.People.Count == 2 && merged.People.Select(p => p.Name).Distinct().Count() == 1);
+                var entries = merged.Layers[0].ActiveDrawings().ToArray();
+                Check(entries.Length == 3 && entries.Count(d => d.Complete) == 2 &&
+                    entries.Count(d => d.Assignee != null) == 2 && merged.Author == "新版制表人");
+                Storage.SaveProject(path, merged, Storage.ProjectRevision(path));
+                Check(Storage.Encode(Storage.Load(path)).SequenceEqual(once));
+                Check(File.ReadAllBytes(firstPath).SequenceEqual(unchanged));
+                var different = Sheet.New(project.Name);
+                different.Layers[0].Set(0, true, "1");
+                different.LegacyIdentity = true;
+                Check(new ProjectMerge(true).Apply(project, different).ProjectId == project.ProjectId);
+                File.WriteAllText(path, "{");
+                try { Storage.Load(path); throw new InvalidOperationException("Invalid JSON was accepted."); }
+                catch (System.Runtime.Serialization.SerializationException) { }
+                Console.WriteLine(Path.GetFileName(directory) + " files: open, sequential merge, repeated merge and reopen passed in " + timer.ElapsedMilliseconds + " ms.");
+            }
+            finally { File.Delete(path); }
+        }
+
         private static void Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--legacy-merge")
+            {
+                LegacyMerge(args[1]);
+                return;
+            }
             if (args.Length == 2 && args[0] == "--workbook-fixture")
             {
                 File.WriteAllBytes(args[1], Workbook.Create(ReportFixture()));
@@ -92,6 +141,8 @@ namespace AdvancedTimeSheet
             Example("different inbetween counts", "1 ○ 2 ○ 1 ○ ○ 2", "1 2 3 4 1 5 6 3");
             Example("same drawings at different exposure spacing", "1  ○ 2 ○ 1 ○  2", "1  2 3 4 1 2  3");
             Example("blank, explicit hold and clear", "1 |  ○ ×  2", "1 |  2 ×  3");
+            Example("clear until next key", "1 *  2", "1 ×  2");
+            Example("clear until next hollow or solid inbetween", "1 *  / *  - 2", "1 ×  2 ×  3 4");
             Example("mixed identifiers", "1 1.1 ○ 1.5 1A 1B 1' 1.1 01 1a", "1 2 3 4 5 6 7 2 8 9");
             Example("literal backslash", "7 \\ 9", "1 2 3");
             Example("native slash", "7 / 9", "1 2 3");
@@ -335,12 +386,12 @@ namespace AdvancedTimeSheet
                 Check(layer.ExposureAtFrame(5).Kind == ExposureKind.Empty);
             });
             Run("unknown symbol stops conversion before mutation", () => {
-                Layer layer = Genga("1 ● 2");
+                Layer layer = Genga("1 ? 2");
                 layer.Set(0, true, "9");
                 var prior = layer.DrawingAtFrame(0).Id;
                 Check(Conversion.Apply(layer).Unsupported.SequenceEqual(new[] { 1 }));
                 Check(layer.DrawingAtFrame(0).Id == prior);
-                Check(layer.Cell(1, false) == "●");
+                Check(layer.Cell(1, false) == "?");
                 Check(Symbols.IsDrawing("ア") && !Symbols.IsDrawing("・"));
             });
             Run("layer-independent identities and references", () => {
@@ -442,6 +493,114 @@ namespace AdvancedTimeSheet
                 Check(loaded.Layers[0].Drawings[id].Assignee == null);
                 loaded.Layers[0].DrawingAt[2] = id;
                 Reject(() => Storage.Validate(loaded));
+            });
+            Run("project revision rejects concurrent overwritten JSON and preserves the project UUID", () => {
+                string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".ats.json");
+                try
+                {
+                    var initial = Sheet.New("Test cut", 61, 30, 3, "作者");
+                    string first = Storage.SaveProject(path, initial, null);
+                    string revision;
+                    var secondWindow = Storage.LoadProject(path, out revision);
+                    Check(revision == first && secondWindow.ProjectId == initial.ProjectId &&
+                        secondWindow.Author == "作者" && secondWindow.Layers.Select(l => l.Name).SequenceEqual(new[] { "A", "B", "C" }));
+                    initial.Note = "first window";
+                    Storage.SaveProject(path, initial, first);
+                    try { Storage.SaveProject(path, secondWindow, revision); throw new Exception("overwrite was accepted"); }
+                    catch (IOException) { }
+                    Check(Storage.Load(path).Note == "first window");
+                }
+                finally { File.Delete(path); }
+            });
+            Run("project merge unions layer data and completion and leaves timing conflicts explicit", () => {
+                var current = Sheet.New("cut", 16, 24, 2);
+                current.Layers[0].Set(0, false, "1");
+                current.Layers[0].Set(0, true, "1");
+                var coworker = current.Copy();
+                coworker.Layers[0].DrawingAtFrame(0).Complete = true;
+                coworker.Layers[0].Set(0, false, "2");
+                coworker.Layers[1].Set(8, false, "5");
+                var merge = new ProjectMerge(false);
+                var result = merge.Apply(current, coworker);
+                Check(merge.Conflicts.Count == 1 && result.Layers[0].Cell(0, false) == "1");
+                Check(result.Layers[0].DrawingAtFrame(0).Complete && result.Layers[1].Cell(8, false) == "5");
+                Check(new ProjectMerge(true).Apply(current, coworker).Layers[0].Cell(0, false) == "2");
+                Check(merge.Apply(current, Sheet.New()).ProjectId == current.ProjectId);
+            });
+            Run("scoped conversion retains numbering, clears held spill and diagnoses foreign text", () => {
+                var layer = Genga("１ ○ ２ ? ３");
+                Check(Conversion.Apply(layer, new HashSet<int> { 0, 1 }, 5).Unsupported.Count == 0);
+                Check(layer.Cell(0, true) == "1" && layer.Cell(1, true) == "2" &&
+                    layer.ExposureAtFrame(2).Kind == ExposureKind.Empty &&
+                    layer.Cell(3, true) == "" && layer.Cell(4, true) == "");
+                Check(Conversion.Apply(layer, new HashSet<int> { 2, 3 }, 5).Unsupported.SequenceEqual(new[] { 3 }));
+                Check(layer.Cell(1, true) == "2");
+            });
+            Run("different project, selected layer, independent staff and repeat merge receipt", () => {
+                var project = Sheet.New("current", 12, 24, 2);
+                var first = new Person { Name = "同名", Color = "#123456" };
+                var second = new Person { Name = "同名", Color = "#456789" };
+                project.People.AddRange(new[] { first, second });
+                project.Layers[0].Set(0, true, "1");
+                project.Layers[0].Set(2, true, "2");
+                var incoming = project.Copy();
+                incoming.ProjectId = Guid.NewGuid().ToString("N");
+                incoming.Layers[0].Set(0, false, "5");
+                incoming.Layers[1].Set(4, false, "9");
+                for (int i = 0; i < 2; i++)
+                {
+                    var draw = incoming.Layers[0].DrawingAtFrame(i * 2);
+                    draw.Assignee = incoming.People[i].Id;
+                    draw.Complete = true;
+                }
+                var firstOnly = new ProjectMerge(true, new[] { "B" }, new[] { first.Id });
+                var next = firstOnly.Apply(project, incoming);
+                Check(next.ProjectId == project.ProjectId && next.Layers[0].Cell(0, false) == "" &&
+                    next.Layers[1].Cell(4, false) == "9" && next.Layers[0].DrawingAtFrame(0).Complete &&
+                    !next.Layers[0].DrawingAtFrame(2).Complete && firstOnly.Imported.Single().PersonId == first.Id);
+                var both = new ProjectMerge(false, Array.Empty<string>(), new[] { first.Id, second.Id });
+                next = both.Apply(next, incoming);
+                Check(both.Imported.Count == 2 && both.Imported.Sum(row => row.NewlyComplete) == 1);
+                var repeat = new ProjectMerge(true, Array.Empty<string>(), new[] { first.Id, second.Id });
+                next = repeat.Apply(next, incoming);
+                Check(repeat.Imported.All(row => row.NewlyComplete == 0) && next.Layers[0].ActiveDrawings().Count() == 2);
+                next.MergeReceipts.Add(new MergeReceipt { Source = "worker-copy.ats.json", Rows = both.Imported });
+                Storage.Validate(Storage.Decode<Sheet>(Storage.Encode(next)));
+            });
+            Run("native refresh adds new layers, retains production when exposures move and detects competing edits", () => {
+                var old = NativeBridge.Snapshot("Frame,原画,動画\r\n,A,A\r\n1,1,1\r\n2,,\r\n3,2,2\r\n4,,", "view.sxf", "old", 24);
+                var newScore = NativeBridge.Snapshot("Frame,原画,動画,原画,動画\r\n,A,A,B,B\r\n1,3,,,\r\n2,1,1,9,1\r\n3,2,2,,\r\n4,,,,", "view.sxf", "new", 24);
+                var local = NativeBridge.Import(old);
+                var person = new Person { Name = "B", Color = "#335577" };
+                local.People.Add(person);
+                var drawing = local.Layers[0].DrawingAtFrame(0);
+                drawing.Assignee = person.Id;
+                drawing.Complete = true;
+                local.Layers[0].Set(0, false, "5");
+                local.Layers[0].Set(3, false, "8");
+                var refresh = new NativeRefresh(false);
+                var next = refresh.Apply(local, newScore);
+                Storage.Validate(next);
+                var moved = next.Layers[0].DrawingAtFrame(1);
+                Check(refresh.Conflicts.Count == 1 && moved.Id == drawing.Id && moved.Complete &&
+                    moved.Assignee == person.Id && next.Layers[0].Cell(0, false) == "5" &&
+                    next.Layers[0].Cell(3, false) == "8" && next.Layers[1].Cell(1, false) == "9");
+                Check(new NativeRefresh(true).Apply(local, newScore).Layers[0].Cell(0, false) == "3");
+            });
+            Run("reconversion retains uniquely matched imported drawing metadata", () => {
+                var sheet = Sheet.New();
+                var person = new Person { Name = "原画师", Color = "#283649" };
+                sheet.People.Add(person);
+                var layer = sheet.Layers[0];
+                layer.Set(0, false, "13");
+                layer.Set(0, true, "40");
+                var drawing = layer.DrawingAtFrame(0);
+                drawing.NativeLabel = "40";
+                drawing.Assignee = person.Id;
+                drawing.Complete = true;
+                Conversion.Apply(layer);
+                var result = layer.DrawingAtFrame(0);
+                Check(result.Id == drawing.Id && result.Assignee == person.Id && result.Complete && result.Label == "1");
             });
             Run("native handoff stale target, partial apply, unexpected changes and recovery", () => {
                 string folder = Path.Combine(Path.GetTempPath(), "ATS-" + Guid.NewGuid());
@@ -552,6 +711,9 @@ namespace AdvancedTimeSheet
                 first.Set(gap, true, "8888");
                 first.Set(gap + 1, false, "3.5");
                 first.Set(gap + 2, false, "3a");
+                first.Genga[gap + 3] = "-"; // Existing JSON may retain the typed alias.
+                first.Set(gap + 4, true, "×");
+                first.Douga[gap + 4] = "*";
                 timing.Fps = 25;
                 var entered = NativeBridge.Write(timing, out backup);
                 try
@@ -561,6 +723,7 @@ namespace AdvancedTimeSheet
                     Check(updated.Cell(gap, true) == first.Cell(gap, true));
                     Check(updated.Cell(gap + 1, false) == "3.5");
                     Check(updated.Cell(gap + 2, false) == "3a");
+                    Check(updated.Cell(gap + 3, false) == "●" && updated.Cell(gap + 4, true) == "×");
                     Check(entered.Fps == 25);
                     Check(File.ReadAllBytes(backup).SequenceEqual(File.ReadAllBytes(original)));
                 }
